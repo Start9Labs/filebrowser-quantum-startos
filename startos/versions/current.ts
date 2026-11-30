@@ -17,7 +17,13 @@ import {
 } from '../utils'
 import { switchFromFileBrowser } from './v1.5.8-stable_1-quantum'
 
-const internalIndexPathSql = `'/Internal Volume' || CASE WHEN path IN ('/', '') THEN '' WHEN path LIKE '/%' THEN path ELSE '/' || path END`
+// A stored source path moved into the package's folder; the source root becomes the folder itself.
+const underInternal = (expr: string) =>
+  `'/Internal Volume' || CASE WHEN ${expr} IN ('/', '') THEN '' WHEN ${expr} LIKE '/%' THEN ${expr} ELSE '/' || ${expr} END`
+
+const linkTarget = (link: string) => `json_extract(${link}, '$.target')`
+const movesLink = (link: string) =>
+  `json_extract(${link}, '$.sourceName') = '/srv' AND ${linkTarget(link)} NOT IN ('/', '')`
 
 // Guarded by its own marker row, so a second run changes nothing.
 const moveUnderInternalSql = (hasFolderQuotas: boolean) => `
@@ -30,25 +36,46 @@ CREATE TABLE IF NOT EXISTS startos_migrations (name TEXT PRIMARY KEY, applied_at
 CREATE TEMP TABLE _go AS
   SELECT NOT EXISTS (SELECT 1 FROM startos_migrations WHERE name = 'srv-to-srv-Internal') AS go;
 
+-- Administrator sidebar link templates: settings 'sidebarLinkDefaults' = { items: [{ link, enabled, enforced }] }.
+-- Go stores the value as a BLOB, which SQLite's JSON functions would read as JSONB.
+CREATE TEMP TABLE _enforced AS
+  SELECT DISTINCT ${linkTarget("i.value -> '$.link'")} AS target
+  FROM settings, json_each(CAST(settings.value AS TEXT), '$.items') i
+  WHERE settings.key = 'sidebarLinkDefaults'
+    AND json_extract(i.value, '$.enforced')
+    AND ${movesLink("i.value -> '$.link'")};
+
 -- 1. Sidebar links ($.settings.sidebarLinks[].target, sourceName = source path).
 --    Targets are relative to the user's scope, so they need the prefix exactly for users whose
 --    scope stays put ('/' or ''). The root link '/' stays the root. Users with a narrower scope
---    have their scope shifted in step 2 instead, so their links are left alone.
+--    have their scope shifted in step 2 instead, so their links are left alone, except a non-admin's
+--    copy of an enforced template: Quantum rejects every later update to an account whose copy
+--    differs from the template, so it follows the template rewritten in step 1b.
 UPDATE users SET user_data = json_set(user_data, '$.settings.sidebarLinks', (
   SELECT json_group_array(json(v)) FROM (
     SELECT CASE
-        WHEN json_extract(l.value, '$.sourceName') = '/srv'
-         AND json_extract(l.value, '$.target') NOT IN ('/', '')
-        THEN json_set(l.value, '$.target',
-               '/Internal Volume' || CASE WHEN json_extract(l.value, '$.target') LIKE '/%' THEN '' ELSE '/' END
-                       || json_extract(l.value, '$.target'))
+        WHEN ${movesLink('l.value')}
+         AND (EXISTS (SELECT 1 FROM json_each(users.user_data, '$.backendScopes') s
+                      WHERE json_extract(s.value, '$.path') = '/srv'
+                        AND json_extract(s.value, '$.scope') IN ('/', ''))
+              OR (NOT users.perm_admin AND ${linkTarget('l.value')} IN (SELECT target FROM _enforced)))
+        THEN json_set(l.value, '$.target', ${underInternal(linkTarget('l.value'))})
         ELSE l.value END AS v
     FROM json_each(users.user_data, '$.settings.sidebarLinks') l ORDER BY l.key)))
 WHERE (SELECT go FROM _go)
-  AND json_type(user_data, '$.settings.sidebarLinks') = 'array'
-  AND EXISTS (SELECT 1 FROM json_each(users.user_data, '$.backendScopes') s
-              WHERE json_extract(s.value, '$.path') = '/srv'
-                AND json_extract(s.value, '$.scope') IN ('/', ''));
+  AND json_type(user_data, '$.settings.sidebarLinks') = 'array';
+
+-- 1b. Templates are written against the source root, like a root-scoped account's links.
+UPDATE settings SET value = json_set(CAST(value AS TEXT), '$.items', (
+  SELECT json_group_array(json(v)) FROM (
+    SELECT CASE
+        WHEN ${movesLink("i.value -> '$.link'")}
+        THEN json_set(i.value, '$.link.target', ${underInternal(linkTarget("i.value -> '$.link'"))})
+        ELSE i.value END AS v
+    FROM json_each(CAST(settings.value AS TEXT), '$.items') i ORDER BY i.key)))
+WHERE (SELECT go FROM _go)
+  AND key = 'sidebarLinkDefaults'
+  AND json_type(CAST(value AS TEXT), '$.items') = 'array';
 
 -- 2. Scopes ($.backendScopes[] with path = '/srv'): S -> '/Internal Volume' || S for S not in ('/', '').
 UPDATE users SET user_data = json_set(user_data, '$.backendScopes', (
@@ -56,9 +83,7 @@ UPDATE users SET user_data = json_set(user_data, '$.backendScopes', (
     SELECT CASE
         WHEN json_extract(s.value, '$.path') = '/srv'
          AND json_extract(s.value, '$.scope') NOT IN ('/', '')
-        THEN json_set(s.value, '$.scope',
-               '/Internal Volume' || CASE WHEN json_extract(s.value, '$.scope') LIKE '/%' THEN '' ELSE '/' END
-                       || json_extract(s.value, '$.scope'))
+        THEN json_set(s.value, '$.scope', ${underInternal("json_extract(s.value, '$.scope')")})
         ELSE s.value END AS v
     FROM json_each(users.user_data, '$.backendScopes') s ORDER BY s.key)))
 WHERE (SELECT go FROM _go)
@@ -73,7 +98,7 @@ WHERE (SELECT go FROM _go)
   AND json_type(user_data, '$.pinnedItems."/srv"') = 'object';
 
 -- 4. Shares: path is the full index path, no trailing slash ('/docs/b.txt', '/docs/sub').
-UPDATE shares SET path = ${internalIndexPathSql}
+UPDATE shares SET path = ${underInternal('path')}
 WHERE (SELECT go FROM _go) AND source = '/srv';
 
 -- 5. Access rules: full index path, directories with a trailing slash ('/docs/sub/', root '/').
@@ -84,19 +109,20 @@ UPDATE access_rules SET path = char(1) || path WHERE (SELECT go FROM _go) AND so
 UPDATE access_rules SET path = '/internal volume' || CASE WHEN substr(path, 2) LIKE '/%' THEN '' ELSE '/' END || substr(path, 2)
 WHERE (SELECT go FROM _go) AND source = '/srv' AND path LIKE char(1) || '%';
 
--- Folder quotas remain attached to the same files.
+-- 6. Folder quotas: full index path, no trailing slash. The table first appears in Quantum 2.1.0.
 ${
   hasFolderQuotas
-    ? `UPDATE quotas SET path = ${internalIndexPathSql}
+    ? `UPDATE quotas SET path = ${underInternal('path')}
 WHERE (SELECT go FROM _go) AND source = '/srv';`
     : ''
 }
 
--- 6. index_info: cached scan statistics keyed by top-level directory; drop so they are rebuilt.
+-- 7. index_info: cached scan statistics keyed by top-level directory; drop so they are rebuilt.
 DELETE FROM index_info WHERE (SELECT go FROM _go) AND path = '/srv';
 
 INSERT OR IGNORE INTO startos_migrations (name, applied_at) VALUES ('srv-to-srv-Internal', strftime('%s', 'now'));
 DROP TABLE _go;
+DROP TABLE _enforced;
 COMMIT;
 `
 
