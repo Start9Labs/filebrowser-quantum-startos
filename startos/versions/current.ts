@@ -38,27 +38,16 @@ CREATE TEMP TABLE _go AS
 
 -- Administrator sidebar link templates: settings 'sidebarLinkDefaults' = { items: [{ link, enabled, enforced }] }.
 -- Go stores the value as a BLOB, which SQLite's JSON functions would read as JSONB.
-CREATE TEMP TABLE _enforced AS
-  SELECT DISTINCT ${linkTarget("i.value -> '$.link'")} AS target
-  FROM settings, json_each(CAST(settings.value AS TEXT), '$.items') i
-  WHERE settings.key = 'sidebarLinkDefaults'
-    AND json_extract(i.value, '$.enforced')
-    AND ${movesLink("i.value -> '$.link'")};
-
--- Every shortcut keeps its destination and every enforced copy equals its template. One template
--- cannot serve a root-scoped account (T becomes /Internal Volume/T) and a narrower non-admin one
--- (T stays T) at once, so a database with both an enforced folder template and a narrower non-admin
--- account is rejected before anything changes; the transaction rolls back and a retry starts clean.
+-- Sidebar defaults retain their destinations and enforcement across account lifecycles.
 CREATE TEMP TABLE _sidebar_destinations (
-  compatible INTEGER CONSTRAINT "FileBrowser Quantum cannot keep enforced sidebar shortcuts pointing at the same folders for accounts limited to a folder. Before updating, in Settings under Sidebar link defaults, stop enforcing every shortcut other than the top-level Data link, or remove the folder limit from every non-admin account; then update again." CHECK (compatible = 1)
+  compatible INTEGER CONSTRAINT "FileBrowser Quantum cannot preserve sidebar defaults across account scopes. In Settings under Sidebar link defaults, remove shortcuts into Data below its top level before updating, or retain the installed version until a compatible migration is available." CHECK (compatible = 1)
 );
 INSERT INTO _sidebar_destinations SELECT 0
 WHERE (SELECT go FROM _go)
-  AND EXISTS (SELECT 1 FROM _enforced)
-  AND EXISTS (SELECT 1 FROM users u, json_each(u.user_data, '$.backendScopes') s
-              WHERE NOT u.perm_admin
-                AND json_extract(s.value, '$.path') = '/srv'
-                AND json_extract(s.value, '$.scope') NOT IN ('/', ''));
+  AND EXISTS (
+    SELECT 1 FROM settings, json_each(CAST(settings.value AS TEXT), '$.items') i
+    WHERE settings.key = 'sidebarLinkDefaults'
+      AND ${movesLink("i.value -> '$.link'")});
 DROP TABLE _sidebar_destinations;
 
 -- 1. Sidebar links ($.settings.sidebarLinks[].target, sourceName = source path).
@@ -77,18 +66,6 @@ UPDATE users SET user_data = json_set(user_data, '$.settings.sidebarLinks', (
     FROM json_each(users.user_data, '$.settings.sidebarLinks') l ORDER BY l.key)))
 WHERE (SELECT go FROM _go)
   AND json_type(user_data, '$.settings.sidebarLinks') = 'array';
-
--- 1b. Templates are written against the source root, like a root-scoped account's links.
-UPDATE settings SET value = json_set(CAST(value AS TEXT), '$.items', (
-  SELECT json_group_array(json(v)) FROM (
-    SELECT CASE
-        WHEN ${movesLink("i.value -> '$.link'")}
-        THEN json_set(i.value, '$.link.target', ${underInternal(linkTarget("i.value -> '$.link'"))})
-        ELSE i.value END AS v
-    FROM json_each(CAST(settings.value AS TEXT), '$.items') i ORDER BY i.key)))
-WHERE (SELECT go FROM _go)
-  AND key = 'sidebarLinkDefaults'
-  AND json_type(CAST(value AS TEXT), '$.items') = 'array';
 
 -- 2. Scopes ($.backendScopes[] with path = '/srv'): S -> '/Internal Volume' || S for S not in ('/', '').
 UPDATE users SET user_data = json_set(user_data, '$.backendScopes', (
@@ -135,7 +112,6 @@ DELETE FROM index_info WHERE (SELECT go FROM _go) AND path = '/srv';
 
 INSERT OR IGNORE INTO startos_migrations (name, applied_at) VALUES ('srv-to-srv-Internal', strftime('%s', 'now'));
 DROP TABLE _go;
-DROP TABLE _enforced;
 COMMIT;
 `
 
@@ -255,15 +231,15 @@ export const current = VersionInfo.of({
   version: '#quantum:2.1.0-stable:1',
   releaseNotes: {
     en_US:
-      'Requires StartOS 0.4.3 or later. **This update changes file paths and URLs: update bookmarks, mapped network drives and scripts afterwards.** Your files now sit in a folder called Internal Volume, so every path gains /Internal Volume, and shared volumes you grant to FileBrowser Quantum in StartOS appear as folders beside it. WebDAV has its own address, listed as WebDAV in StartOS; remap network drives to it. Accounts limited to a folder, share links, access rules and pinned items are carried over and keep pointing at the same files. This update will not proceed if it cannot preserve enforced sidebar shortcuts for folder-restricted accounts. Accounts that could see everything still can, which now includes any shared volume you grant. Search results are incomplete for a while after updating, while the index is rebuilt.',
+      'Requires StartOS 0.4.3 or later. **This update changes file paths and URLs: update bookmarks, mapped network drives and scripts afterwards.** Your files now sit in a folder called Internal Volume, so every path gains /Internal Volume, and shared volumes you grant to FileBrowser Quantum in StartOS appear as folders beside it. WebDAV has its own address, listed as WebDAV in StartOS; remap network drives to it. Accounts limited to a folder, share links, access rules and pinned items are carried over and keep pointing at the same files. This update stops if administrator sidebar defaults contain shortcuts into Data below its top level. Remove those defaults before updating, or wait for a compatible migration. Accounts that could see everything still can, which now includes any shared volume you grant. Search results are incomplete for a while after updating, while the index is rebuilt.',
     es_ES:
-      'Requiere StartOS 0.4.3 o posterior. **Esta actualización cambia las rutas y las URL de los archivos: después, actualiza marcadores, unidades de red asignadas y scripts.** Tus archivos están ahora en una carpeta llamada Internal Volume, así que cada ruta gana /Internal Volume, y los volúmenes compartidos que concedas a FileBrowser Quantum en StartOS aparecen como carpetas junto a ella. WebDAV tiene su propia dirección, que aparece como WebDAV en StartOS; vuelve a asignar las unidades de red a ella. Las cuentas limitadas a una carpeta, los enlaces de compartición, las reglas de acceso y los elementos fijados se conservan y siguen apuntando a los mismos archivos. Esta actualización no continuará si no puede conservar los accesos directos obligatorios de la barra lateral de las cuentas limitadas a una carpeta. Las cuentas que podían verlo todo siguen pudiendo, lo que ahora incluye cualquier volumen compartido que concedas. Los resultados de búsqueda estarán incompletos durante un tiempo tras actualizar, mientras se reconstruye el índice.',
+      'Requiere StartOS 0.4.3 o posterior. **Esta actualización cambia las rutas y las URL de los archivos: después, actualiza marcadores, unidades de red asignadas y scripts.** Tus archivos están ahora en una carpeta llamada Internal Volume, así que cada ruta gana /Internal Volume, y los volúmenes compartidos que concedas a FileBrowser Quantum en StartOS aparecen como carpetas junto a ella. WebDAV tiene su propia dirección, que aparece como WebDAV en StartOS; vuelve a asignar las unidades de red a ella. Las cuentas limitadas a una carpeta, los enlaces de compartición, las reglas de acceso y los elementos fijados se conservan y siguen apuntando a los mismos archivos. Esta actualización se detiene si los valores predeterminados de la barra lateral incluyen accesos directos dentro de Data por debajo de su nivel superior. Elimina esos valores antes de actualizar o espera una migración compatible. Las cuentas que podían verlo todo siguen pudiendo, lo que ahora incluye cualquier volumen compartido que concedas. Los resultados de búsqueda estarán incompletos durante un tiempo tras actualizar, mientras se reconstruye el índice.',
     de_DE:
-      'Erfordert StartOS 0.4.3 oder neuer. **Dieses Update ändert Dateipfade und URLs: Aktualisieren Sie danach Lesezeichen, verbundene Netzlaufwerke und Skripte.** Ihre Dateien liegen jetzt in einem Ordner namens Internal Volume, daher erhält jeder Pfad /Internal Volume, und geteilte Volumes, die Sie FileBrowser Quantum in StartOS freigeben, erscheinen als Ordner daneben. WebDAV hat eine eigene Adresse, die in StartOS als WebDAV aufgeführt ist; verbinden Sie Netzlaufwerke neu damit. Auf einen Ordner beschränkte Konten, Freigabelinks, Zugriffsregeln und angeheftete Elemente werden übernommen und zeigen weiter auf dieselben Dateien. Dieses Update wird nicht fortgesetzt, wenn es erzwungene Seitenleisten-Verknüpfungen ordnerbeschränkter Konten nicht erhalten kann. Konten, die alles sehen konnten, können das weiterhin – das schließt nun jedes freigegebene geteilte Volume ein. Suchergebnisse sind nach dem Update eine Zeit lang unvollständig, während der Index neu aufgebaut wird.',
+      'Erfordert StartOS 0.4.3 oder neuer. **Dieses Update ändert Dateipfade und URLs: Aktualisieren Sie danach Lesezeichen, verbundene Netzlaufwerke und Skripte.** Ihre Dateien liegen jetzt in einem Ordner namens Internal Volume, daher erhält jeder Pfad /Internal Volume, und geteilte Volumes, die Sie FileBrowser Quantum in StartOS freigeben, erscheinen als Ordner daneben. WebDAV hat eine eigene Adresse, die in StartOS als WebDAV aufgeführt ist; verbinden Sie Netzlaufwerke neu damit. Auf einen Ordner beschränkte Konten, Freigabelinks, Zugriffsregeln und angeheftete Elemente werden übernommen und zeigen weiter auf dieselben Dateien. Dieses Update wird angehalten, wenn die Seitenleisten-Vorgaben Verknüpfungen innerhalb von Data unterhalb der obersten Ebene enthalten. Entfernen Sie diese Vorgaben vor dem Update oder warten Sie auf eine kompatible Migration. Konten, die alles sehen konnten, können das weiterhin – das schließt nun jedes freigegebene geteilte Volume ein. Suchergebnisse sind nach dem Update eine Zeit lang unvollständig, während der Index neu aufgebaut wird.',
     pl_PL:
-      'Wymaga StartOS 0.4.3 lub nowszego. **Ta aktualizacja zmienia ścieżki i adresy URL plików: po niej zaktualizuj zakładki, podłączone dyski sieciowe i skrypty.** Twoje pliki znajdują się teraz w folderze o nazwie Internal Volume, więc każda ścieżka zyskuje /Internal Volume, a woluminy współdzielone, do których przyznasz FileBrowser Quantum dostęp w StartOS, pojawiają się jako foldery obok niego. WebDAV ma własny adres, widoczny w StartOS jako WebDAV; podłącz do niego dyski sieciowe na nowo. Konta ograniczone do folderu, linki udostępniania, reguły dostępu i przypięte elementy zostają przeniesione i nadal wskazują te same pliki. Ta aktualizacja nie będzie kontynuowana, jeśli nie może zachować wymuszonych skrótów na pasku bocznym kont ograniczonych do folderu. Konta, które widziały wszystko, nadal widzą wszystko, co teraz obejmuje każdy przyznany wolumin współdzielony. Po aktualizacji wyniki wyszukiwania są przez pewien czas niepełne, dopóki indeks nie zostanie odbudowany.',
+      'Wymaga StartOS 0.4.3 lub nowszego. **Ta aktualizacja zmienia ścieżki i adresy URL plików: po niej zaktualizuj zakładki, podłączone dyski sieciowe i skrypty.** Twoje pliki znajdują się teraz w folderze o nazwie Internal Volume, więc każda ścieżka zyskuje /Internal Volume, a woluminy współdzielone, do których przyznasz FileBrowser Quantum dostęp w StartOS, pojawiają się jako foldery obok niego. WebDAV ma własny adres, widoczny w StartOS jako WebDAV; podłącz do niego dyski sieciowe na nowo. Konta ograniczone do folderu, linki udostępniania, reguły dostępu i przypięte elementy zostają przeniesione i nadal wskazują te same pliki. Ta aktualizacja zostanie zatrzymana, jeśli ustawienia domyślne paska bocznego zawierają skróty do elementów wewnątrz Data poniżej jego najwyższego poziomu. Usuń te ustawienia przed aktualizacją albo poczekaj na zgodną migrację. Konta, które widziały wszystko, nadal widzą wszystko, co teraz obejmuje każdy przyznany wolumin współdzielony. Po aktualizacji wyniki wyszukiwania są przez pewien czas niepełne, dopóki indeks nie zostanie odbudowany.',
     fr_FR:
-      'Nécessite StartOS 0.4.3 ou une version ultérieure. **Cette mise à jour modifie les chemins et les URL des fichiers : mettez ensuite à jour vos favoris, lecteurs réseau connectés et scripts.** Vos fichiers se trouvent désormais dans un dossier nommé Internal Volume, chaque chemin gagne donc /Internal Volume, et les volumes partagés que vous accordez à FileBrowser Quantum dans StartOS apparaissent comme des dossiers à côté. WebDAV dispose de sa propre adresse, indiquée comme WebDAV dans StartOS ; reconnectez-y vos lecteurs réseau. Les comptes limités à un dossier, les liens de partage, les règles d’accès et les éléments épinglés sont repris et pointent toujours vers les mêmes fichiers. Cette mise à jour ne se poursuivra pas si elle ne peut pas préserver les raccourcis imposés de la barre latérale des comptes limités à un dossier. Les comptes qui pouvaient tout voir le peuvent toujours, ce qui inclut désormais tout volume partagé accordé. Les résultats de recherche restent incomplets quelque temps après la mise à jour, pendant la reconstruction de l’index.',
+      'Nécessite StartOS 0.4.3 ou une version ultérieure. **Cette mise à jour modifie les chemins et les URL des fichiers : mettez ensuite à jour vos favoris, lecteurs réseau connectés et scripts.** Vos fichiers se trouvent désormais dans un dossier nommé Internal Volume, chaque chemin gagne donc /Internal Volume, et les volumes partagés que vous accordez à FileBrowser Quantum dans StartOS apparaissent comme des dossiers à côté. WebDAV dispose de sa propre adresse, indiquée comme WebDAV dans StartOS ; reconnectez-y vos lecteurs réseau. Les comptes limités à un dossier, les liens de partage, les règles d’accès et les éléments épinglés sont repris et pointent toujours vers les mêmes fichiers. Cette mise à jour s’arrête si les paramètres par défaut de la barre latérale contiennent des raccourcis à l’intérieur de Data sous son premier niveau. Supprimez ces paramètres avant la mise à jour ou attendez une migration compatible. Les comptes qui pouvaient tout voir le peuvent toujours, ce qui inclut désormais tout volume partagé accordé. Les résultats de recherche restent incomplets quelque temps après la mise à jour, pendant la reconstruction de l’index.',
   },
   migrations: {
     up: async ({ effects }) => moveUnderInternalFolder(effects),
