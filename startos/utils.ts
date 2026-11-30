@@ -21,25 +21,15 @@ export const databasePath = '/database'
 export const configPath = '/config'
 export const cachePath = '/cache'
 
-/**
- * Gives each shared volume the folder it is mounted as beside Data: its name,
- * made safe as one path segment and unique among the top-level folders.
- */
-export function nameSharedFolders<V extends { id: string; name: string }>(
-  volumes: V[],
-): V[] {
-  const taken = new Set([dataFolder.toLowerCase()])
-  return [...volumes]
-    .sort((a, b) => a.id.localeCompare(b.id))
-    .map((volume) => {
-      const cleaned = volume.name.replace(/[\\/]+/g, '-').trim()
-      const base = /^\.*$/.test(cleaned) ? volume.id : cleaned
-      let name = base
-      for (let n = 2; taken.has(name.toLowerCase()); n++)
-        name = `${base} (${n})`
-      taken.add(name.toLowerCase())
-      return { ...volume, name }
-    })
+// StartOS guarantees unique single-segment names; only `Data` can collide.
+export function nameSharedFolders<V extends { name: string }>(volumes: V[]) {
+  const taken = new Set(volumes.map((v) => v.name))
+  return volumes.map((volume) => {
+    if (volume.name !== dataFolder) return volume
+    let n = 2
+    while (taken.has(`${dataFolder} (${n})`)) n++
+    return { ...volume, name: `${dataFolder} (${n})` }
+  })
 }
 
 export const sharedFolderPath = (name: string) => `${rootPath}/${name}`

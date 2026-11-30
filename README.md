@@ -59,13 +59,13 @@ A `chown` oneshot runs as root before the daemon on every start, handing the fou
 
 Five volumes. `data`, `database`, `config` and `main` are inherited from `filebrowser-startos` and keep their ids, because a switch reuses them in place.
 
-| Volume     | Mount Point | Purpose                                                                         |
-| ---------- | ----------- | ------------------------------------------------------------------------------- |
-| `data`     | `/srv/Data` | The user's files — sibling packages mount this volume by name as a library      |
+| Volume     | Mount Point | Purpose                                                                                |
+| ---------- | ----------- | -------------------------------------------------------------------------------------- |
+| `data`     | `/srv/Data` | The user's files — sibling packages mount this volume by name as a library             |
 | `database` | `/database` | `filebrowser.sqlite`, SQLite journals, and the retained `filebrowser.db` import source |
-| `config`   | `/config`   | The generated `config.yaml` and the package store                               |
-| `cache`    | `/cache`    | The search index, thumbnails and generated icons                                |
-| `main`     | —           | Empty, except where a legacy File Browser install left its data |
+| `config`   | `/config`   | The generated `config.yaml` and the package store                                      |
+| `cache`    | `/cache`    | The search index, thumbnails and generated icons                                       |
+| `main`     | —           | Empty, except where a legacy File Browser install left its data                        |
 
 `cache` is new relative to File Browser and is not optional. `server.cacheDir` defaults to the relative string `tmp`, which resolves against the process working directory and would put the search index on ephemeral storage, rebuilding it on every restart with nothing to indicate it. It must be an absolute path on a real volume, which is what the model enforces.
 
@@ -94,7 +94,7 @@ The package declares `sharedVolumes: true`, so StartOS offers it under **System 
 | Read       | read-only  | Browsable; an upload, edit or delete fails with a read-only error |
 | No Access  | none       | The folder is gone                                                |
 
-The folder name is the volume's name with `/` and `\` replaced by `-`. A name already taken at the top level — `Data`, or another volume, compared without regard to case — gets ` (2)`, ` (3)` and so on, assigned in volume-id order so it is stable across starts.
+The folder name is the volume's name, which StartOS keeps unique and free of `/`. A volume named `Data` is shown as `Data (2)`, or the next free number.
 
 **Who sees a shared volume** follows from Quantum's ordinary scopes. An account whose scope is `/` — every account, unless an admin narrowed it — sees `Data` and every granted volume. An account scoped to `/Data`, or to a folder inside it, sees none of them. A scope is a single path, so "Data and one volume but not another" is done with an access rule denying the other folder, not with the scope.
 
