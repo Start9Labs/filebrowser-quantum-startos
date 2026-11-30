@@ -21,7 +21,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
     'filebrowser-sub',
   )
 
-  // Each granted shared volume becomes a folder beside Data. Granting,
+  // Each granted shared volume becomes a folder beside Internal Volume. Granting,
   // revoking or changing one re-runs main, which rebuilds the top level.
   const granted = nameSharedFolders(await sdk.getSharedVolumes(effects).const())
   const mounted: typeof granted = []
@@ -86,9 +86,12 @@ export const main = sdk.setupMain(async ({ effects }) => {
                     }
                   : {
                       result: 'success' as const,
-                      message: i18n('Shown as folders beside Data: ${names}', {
-                        names: mounted.map((v) => v.name).join(', '),
-                      }),
+                      message: i18n(
+                        'Shown as folders beside Internal Volume: ${names}',
+                        {
+                          names: mounted.map((v) => v.name).join(', '),
+                        },
+                      ),
                     },
             },
             requires: [],

@@ -14,14 +14,14 @@ export const healthCommand: [string, ...string[]] = [
 // The one source Quantum serves. It is the image's own root-owned directory,
 // so nothing can be created at the top level; each entry in it is a mount.
 export const rootPath = '/srv'
-export const dataFolder = 'Data'
-export const sourceName = 'Storage'
+export const dataFolder = 'Internal Volume'
+export const sourceName = 'Data'
 export const dataPath = `${rootPath}/${dataFolder}`
 export const databasePath = '/database'
 export const configPath = '/config'
 export const cachePath = '/cache'
 
-// StartOS guarantees unique single-segment names; only `Data` can collide.
+// StartOS guarantees unique single-segment names; only the package's own folder can collide.
 export function nameSharedFolders<V extends { name: string }>(volumes: V[]) {
   const taken = new Set(volumes.map((v) => v.name))
   return volumes.map((volume) => {

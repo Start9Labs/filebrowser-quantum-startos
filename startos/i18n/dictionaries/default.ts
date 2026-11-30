@@ -8,7 +8,7 @@ const dict = {
   'The web interface is not ready': 3,
   'Shared Volumes': 19,
   'Not available: ${names}': 20,
-  'Shown as folders beside Data: ${names}': 21,
+  'Shown as folders beside Internal Volume: ${names}': 21,
 
   // interfaces.ts
   'Web UI': 4,
