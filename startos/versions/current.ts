@@ -1,24 +1,208 @@
-import { IMPOSSIBLE, VersionInfo } from '@start9labs/start-sdk'
+import { IMPOSSIBLE, T, VersionInfo } from '@start9labs/start-sdk'
+import * as fs from 'fs/promises'
+import * as path from 'path'
+import { sdk } from '../sdk'
 import {
+  cachePath,
+  configFile,
+  configPath,
   convertFileBrowserDatabase,
+  databaseFile,
+  databasePath,
+  healthCommand,
+  legacyDatabaseName,
   migrateSQLiteConfig,
-  moveUnderDataFolder,
+  nonEmptyFile,
+  rootPath,
 } from '../utils'
 import { switchFromFileBrowser } from './v1.5.8-stable_1-quantum'
+
+// Guarded by its own marker row, so a second run changes nothing.
+const moveUnderDataSql = `
+-- Moves everything keyed under source '/srv' one level down into '/Data'.
+-- A scope of '/' (or '') stays '/', admin or not; only narrower scopes gain '/Data'.
+.bail on
+BEGIN IMMEDIATE;
+
+CREATE TABLE IF NOT EXISTS startos_migrations (name TEXT PRIMARY KEY, applied_at INTEGER NOT NULL);
+CREATE TEMP TABLE _go AS
+  SELECT NOT EXISTS (SELECT 1 FROM startos_migrations WHERE name = 'srv-to-srv-Data') AS go;
+
+-- 1. Sidebar links ($.settings.sidebarLinks[].target, sourceName = source path).
+--    Targets are relative to the user's scope, so they need the prefix exactly for users whose
+--    scope stays put ('/' or ''). The root link '/' stays the root. Users with a narrower scope
+--    have their scope shifted in step 2 instead, so their links are left alone.
+UPDATE users SET user_data = json_set(user_data, '$.settings.sidebarLinks', (
+  SELECT json_group_array(json(v)) FROM (
+    SELECT CASE
+        WHEN json_extract(l.value, '$.sourceName') = '/srv'
+         AND json_extract(l.value, '$.target') NOT IN ('/', '')
+        THEN json_set(l.value, '$.target',
+               '/Data' || CASE WHEN json_extract(l.value, '$.target') LIKE '/%' THEN '' ELSE '/' END
+                       || json_extract(l.value, '$.target'))
+        ELSE l.value END AS v
+    FROM json_each(users.user_data, '$.settings.sidebarLinks') l ORDER BY l.key)))
+WHERE (SELECT go FROM _go)
+  AND json_type(user_data, '$.settings.sidebarLinks') = 'array'
+  AND EXISTS (SELECT 1 FROM json_each(users.user_data, '$.backendScopes') s
+              WHERE json_extract(s.value, '$.path') = '/srv'
+                AND json_extract(s.value, '$.scope') IN ('/', ''));
+
+-- 2. Scopes ($.backendScopes[] with path = '/srv'): S -> '/Data' || S for S not in ('/', '').
+UPDATE users SET user_data = json_set(user_data, '$.backendScopes', (
+  SELECT json_group_array(json(v)) FROM (
+    SELECT CASE
+        WHEN json_extract(s.value, '$.path') = '/srv'
+         AND json_extract(s.value, '$.scope') NOT IN ('/', '')
+        THEN json_set(s.value, '$.scope',
+               '/Data' || CASE WHEN json_extract(s.value, '$.scope') LIKE '/%' THEN '' ELSE '/' END
+                       || json_extract(s.value, '$.scope'))
+        ELSE s.value END AS v
+    FROM json_each(users.user_data, '$.backendScopes') s ORDER BY s.key)))
+WHERE (SELECT go FROM _go)
+  AND json_type(user_data, '$.backendScopes') = 'array';
+
+-- 3. Pinned items ($.pinnedItems."/srv" = { "<index dir path, trailing slash>": [names] }).
+--    Keys are full index paths (not scope-relative), so every key is prefixed for every user.
+UPDATE users SET user_data = json_set(user_data, '$.pinnedItems."/srv"', (
+  SELECT json_group_object('/Data' || p.key, json(p.value))
+  FROM json_each(users.user_data, '$.pinnedItems."/srv"') p))
+WHERE (SELECT go FROM _go)
+  AND json_type(user_data, '$.pinnedItems."/srv"') = 'object';
+
+-- 4. Shares: path is the full index path, no trailing slash ('/docs/b.txt', '/docs/sub').
+UPDATE shares SET path = '/Data' || CASE WHEN path IN ('/', '') THEN '' WHEN path LIKE '/%' THEN path ELSE '/' || path END
+WHERE (SELECT go FROM _go) AND source = '/srv';
+
+-- 5. Access rules: full index path, directories with a trailing slash ('/docs/sub/', root '/').
+--    Two passes because of UNIQUE(source, path).
+UPDATE access_rules SET path = char(1) || path WHERE (SELECT go FROM _go) AND source = '/srv';
+UPDATE access_rules SET path = '/Data' || CASE WHEN substr(path, 2) LIKE '/%' THEN '' ELSE '/' END || substr(path, 2)
+WHERE (SELECT go FROM _go) AND source = '/srv' AND path LIKE char(1) || '%';
+
+-- 6. index_info: cached scan statistics keyed by top-level directory; drop so they are rebuilt.
+DELETE FROM index_info WHERE (SELECT go FROM _go) AND path = '/srv';
+
+INSERT OR IGNORE INTO startos_migrations (name, applied_at) VALUES ('srv-to-srv-Data', strftime('%s', 'now'));
+DROP TABLE _go;
+COMMIT;
+`
+
+/**
+ * Carries a database written while the `data` volume was the whole source
+ * over to the layout where it is the `Data` folder inside it: every stored
+ * path gains that folder. An account that had the whole source keeps it.
+ */
+async function moveUnderDataFolder(effects: T.Effects) {
+  const { database, cache } = sdk.volumes
+  if (!(await nonEmptyFile(database.subpath(path.basename(databaseFile))))) {
+    // Nothing has been stored yet, or it is still in the legacy database,
+    // which Quantum only imports when it starts.
+    if (!(await nonEmptyFile(database.subpath(legacyDatabaseName)))) return
+    await importLegacyDatabase(effects)
+  }
+  const script = 'move-under-data.sql'
+  await fs.writeFile(database.subpath(script), moveUnderDataSql)
+  try {
+    await sdk.SubContainer.withTemp(
+      effects,
+      { imageId: 'sqlite' },
+      sdk.Mounts.of().mountVolume({
+        volumeId: 'database',
+        subpath: null,
+        mountpoint: databasePath,
+        readonly: false,
+      }),
+      'move-under-data',
+      (sub) =>
+        sub.execFail(
+          ['sqlite3', '-bail', databaseFile, `.read ${databasePath}/${script}`],
+          { user: 'root', timeout: null },
+        ),
+    )
+  } finally {
+    await fs.rm(database.subpath(script), { force: true })
+  }
+  // The search index lives outside the database and would keep answering
+  // with the old paths; Quantum rebuilds it.
+  await fs.rm(cache.subpath('sql'), { recursive: true, force: true })
+}
+
+// Runs Quantum once, in the layout the legacy database was written for, so
+// its importer creates the SQLite database before the paths are moved.
+async function importLegacyDatabase(effects: T.Effects) {
+  await migrateSQLiteConfig(effects)
+  await sdk.SubContainer.withTemp(
+    effects,
+    { imageId: 'filebrowser' },
+    sdk.Mounts.of()
+      .mountVolume({
+        volumeId: 'data',
+        subpath: null,
+        mountpoint: rootPath,
+        readonly: false,
+      })
+      .mountVolume({
+        volumeId: 'database',
+        subpath: null,
+        mountpoint: databasePath,
+        readonly: false,
+      })
+      .mountVolume({
+        volumeId: 'config',
+        subpath: null,
+        mountpoint: configPath,
+        readonly: false,
+      })
+      .mountVolume({
+        volumeId: 'cache',
+        subpath: null,
+        mountpoint: cachePath,
+        readonly: false,
+      }),
+    'import-filebrowser',
+    async (subcontainer) => {
+      await subcontainer.execFail(
+        ['chown', '-R', '1000:1000', databasePath, configPath, cachePath],
+        { user: 'root', timeout: null },
+      )
+      await sdk.Daemons.of(effects)
+        .addDaemon('import', {
+          subcontainer,
+          exec: {
+            command: sdk.useEntrypoint(),
+            env: {
+              FILEBROWSER_CONFIG: configFile,
+              FILEBROWSER_DATABASE_PATH: databaseFile,
+            },
+          },
+          ready: {
+            display: null,
+            fn: () =>
+              sdk.healthCheck.runHealthScript(healthCommand, subcontainer, {
+                errorMessage: 'Waiting for the legacy database import',
+              }),
+          },
+          requires: [],
+        })
+        .runUntilSuccess(null)
+    },
+  )
+}
 
 export const current = VersionInfo.of({
   version: '#quantum:2.0.2-stable:5',
   releaseNotes: {
     en_US:
-      'Requires StartOS 0.4.3 or later. **Your files now sit one level down, in a folder called Data.** Shared volumes you grant to FileBrowser Quantum in StartOS appear as folders beside it, and nothing can be created at that top level. Accounts limited to a folder, share links, access rules and pinned items are carried over and keep pointing at the same files. Accounts that could see everything still can, which now includes any shared volume you grant. WebDAV connections, bookmarks and scripts must add /Data to their paths. Search results are incomplete for a while after updating, while the index is rebuilt.',
+      'Requires StartOS 0.4.3 or later. **This update changes file paths and URLs: update bookmarks, mapped network drives and scripts afterwards.** Your files now sit in a folder called Data, so every path gains /Data, and shared volumes you grant to FileBrowser Quantum in StartOS appear as folders beside it. WebDAV has its own address, listed as WebDAV in StartOS; remap network drives to it. Accounts limited to a folder, share links, access rules and pinned items are carried over and keep pointing at the same files. Accounts that could see everything still can, which now includes any shared volume you grant. Search results are incomplete for a while after updating, while the index is rebuilt.',
     es_ES:
-      'Requiere StartOS 0.4.3 o posterior. **Tus archivos están ahora un nivel más abajo, en una carpeta llamada Data.** Los volúmenes compartidos que concedas a FileBrowser Quantum en StartOS aparecen como carpetas junto a ella, y no se puede crear nada en ese nivel superior. Las cuentas limitadas a una carpeta, los enlaces de compartición, las reglas de acceso y los elementos fijados se conservan y siguen apuntando a los mismos archivos. Las cuentas que podían verlo todo siguen pudiendo, lo que ahora incluye cualquier volumen compartido que concedas. Las conexiones WebDAV, los marcadores y los scripts deben añadir /Data a sus rutas. Los resultados de búsqueda estarán incompletos durante un tiempo tras actualizar, mientras se reconstruye el índice.',
+      'Requiere StartOS 0.4.3 o posterior. **Esta actualización cambia las rutas y las URL de los archivos: después, actualiza marcadores, unidades de red asignadas y scripts.** Tus archivos están ahora en una carpeta llamada Data, así que cada ruta gana /Data, y los volúmenes compartidos que concedas a FileBrowser Quantum en StartOS aparecen como carpetas junto a ella. WebDAV tiene su propia dirección, que aparece como WebDAV en StartOS; vuelve a asignar las unidades de red a ella. Las cuentas limitadas a una carpeta, los enlaces de compartición, las reglas de acceso y los elementos fijados se conservan y siguen apuntando a los mismos archivos. Las cuentas que podían verlo todo siguen pudiendo, lo que ahora incluye cualquier volumen compartido que concedas. Los resultados de búsqueda estarán incompletos durante un tiempo tras actualizar, mientras se reconstruye el índice.',
     de_DE:
-      'Erfordert StartOS 0.4.3 oder neuer. **Ihre Dateien liegen jetzt eine Ebene tiefer, in einem Ordner namens Data.** Geteilte Volumes, die Sie FileBrowser Quantum in StartOS freigeben, erscheinen als Ordner daneben, und auf dieser obersten Ebene kann nichts angelegt werden. Auf einen Ordner beschränkte Konten, Freigabelinks, Zugriffsregeln und angeheftete Elemente werden übernommen und zeigen weiter auf dieselben Dateien. Konten, die alles sehen konnten, können das weiterhin – das schließt nun jedes freigegebene geteilte Volume ein. WebDAV-Verbindungen, Lesezeichen und Skripte müssen ihren Pfaden /Data hinzufügen. Suchergebnisse sind nach dem Update eine Zeit lang unvollständig, während der Index neu aufgebaut wird.',
+      'Erfordert StartOS 0.4.3 oder neuer. **Dieses Update ändert Dateipfade und URLs: Aktualisieren Sie danach Lesezeichen, verbundene Netzlaufwerke und Skripte.** Ihre Dateien liegen jetzt in einem Ordner namens Data, daher erhält jeder Pfad /Data, und geteilte Volumes, die Sie FileBrowser Quantum in StartOS freigeben, erscheinen als Ordner daneben. WebDAV hat eine eigene Adresse, die in StartOS als WebDAV aufgeführt ist; verbinden Sie Netzlaufwerke neu damit. Auf einen Ordner beschränkte Konten, Freigabelinks, Zugriffsregeln und angeheftete Elemente werden übernommen und zeigen weiter auf dieselben Dateien. Konten, die alles sehen konnten, können das weiterhin – das schließt nun jedes freigegebene geteilte Volume ein. Suchergebnisse sind nach dem Update eine Zeit lang unvollständig, während der Index neu aufgebaut wird.',
     pl_PL:
-      'Wymaga StartOS 0.4.3 lub nowszego. **Twoje pliki znajdują się teraz poziom niżej, w folderze o nazwie Data.** Woluminy współdzielone, do których przyznasz FileBrowser Quantum dostęp w StartOS, pojawiają się jako foldery obok niego, a na tym najwyższym poziomie nie można niczego tworzyć. Konta ograniczone do folderu, linki udostępniania, reguły dostępu i przypięte elementy zostają przeniesione i nadal wskazują te same pliki. Konta, które widziały wszystko, nadal widzą wszystko, co teraz obejmuje każdy przyznany wolumin współdzielony. Połączenia WebDAV, zakładki i skrypty muszą dodać /Data do swoich ścieżek. Po aktualizacji wyniki wyszukiwania są przez pewien czas niepełne, dopóki indeks nie zostanie odbudowany.',
+      'Wymaga StartOS 0.4.3 lub nowszego. **Ta aktualizacja zmienia ścieżki i adresy URL plików: po niej zaktualizuj zakładki, podłączone dyski sieciowe i skrypty.** Twoje pliki znajdują się teraz w folderze o nazwie Data, więc każda ścieżka zyskuje /Data, a woluminy współdzielone, do których przyznasz FileBrowser Quantum dostęp w StartOS, pojawiają się jako foldery obok niego. WebDAV ma własny adres, widoczny w StartOS jako WebDAV; podłącz do niego dyski sieciowe na nowo. Konta ograniczone do folderu, linki udostępniania, reguły dostępu i przypięte elementy zostają przeniesione i nadal wskazują te same pliki. Konta, które widziały wszystko, nadal widzą wszystko, co teraz obejmuje każdy przyznany wolumin współdzielony. Po aktualizacji wyniki wyszukiwania są przez pewien czas niepełne, dopóki indeks nie zostanie odbudowany.',
     fr_FR:
-      'Nécessite StartOS 0.4.3 ou une version ultérieure. **Vos fichiers se trouvent désormais un niveau plus bas, dans un dossier nommé Data.** Les volumes partagés que vous accordez à FileBrowser Quantum dans StartOS apparaissent comme des dossiers à côté, et rien ne peut être créé à ce niveau supérieur. Les comptes limités à un dossier, les liens de partage, les règles d’accès et les éléments épinglés sont repris et pointent toujours vers les mêmes fichiers. Les comptes qui pouvaient tout voir le peuvent toujours, ce qui inclut désormais tout volume partagé accordé. Les connexions WebDAV, les favoris et les scripts doivent ajouter /Data à leurs chemins. Les résultats de recherche restent incomplets quelque temps après la mise à jour, pendant la reconstruction de l’index.',
+      'Nécessite StartOS 0.4.3 ou une version ultérieure. **Cette mise à jour modifie les chemins et les URL des fichiers : mettez ensuite à jour vos favoris, lecteurs réseau connectés et scripts.** Vos fichiers se trouvent désormais dans un dossier nommé Data, chaque chemin gagne donc /Data, et les volumes partagés que vous accordez à FileBrowser Quantum dans StartOS apparaissent comme des dossiers à côté. WebDAV dispose de sa propre adresse, indiquée comme WebDAV dans StartOS ; reconnectez-y vos lecteurs réseau. Les comptes limités à un dossier, les liens de partage, les règles d’accès et les éléments épinglés sont repris et pointent toujours vers les mêmes fichiers. Les comptes qui pouvaient tout voir le peuvent toujours, ce qui inclut désormais tout volume partagé accordé. Les résultats de recherche restent incomplets quelque temps après la mise à jour, pendant la reconstruction de l’index.',
   },
   migrations: {
     up: async ({ effects }) => moveUnderDataFolder(effects),

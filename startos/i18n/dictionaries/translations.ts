@@ -24,6 +24,8 @@ export default {
     19: 'Volúmenes compartidos',
     20: 'No disponibles: ${names}',
     21: 'Se muestran como carpetas junto a Data: ${names}',
+    22: 'WebDAV',
+    23: 'Asigna tus archivos como unidad de red e inicia sesión con tu usuario y contraseña de FileBrowser Quantum',
   },
   de_DE: {
     0: 'FileBrowser Quantum wird gestartet',
@@ -48,6 +50,8 @@ export default {
     19: 'Geteilte Volumes',
     20: 'Nicht verfügbar: ${names}',
     21: 'Als Ordner neben Data angezeigt: ${names}',
+    22: 'WebDAV',
+    23: 'Binden Sie Ihre Dateien als Netzlaufwerk ein und melden Sie sich mit Ihrem FileBrowser-Quantum-Benutzernamen und -Passwort an',
   },
   pl_PL: {
     0: 'Uruchamianie FileBrowser Quantum',
@@ -72,6 +76,8 @@ export default {
     19: 'Woluminy współdzielone',
     20: 'Niedostępne: ${names}',
     21: 'Widoczne jako foldery obok Data: ${names}',
+    22: 'WebDAV',
+    23: 'Podłącz swoje pliki jako dysk sieciowy, logując się nazwą użytkownika i hasłem FileBrowser Quantum',
   },
   fr_FR: {
     0: 'Démarrage de FileBrowser Quantum',
@@ -96,5 +102,7 @@ export default {
     19: 'Volumes partagés',
     20: 'Indisponibles : ${names}',
     21: 'Affichés comme dossiers à côté de Data : ${names}',
+    22: 'WebDAV',
+    23: 'Connectez vos fichiers comme lecteur réseau, en vous identifiant avec votre nom d’utilisateur et votre mot de passe FileBrowser Quantum',
   },
 } satisfies Record<string, LangDict>

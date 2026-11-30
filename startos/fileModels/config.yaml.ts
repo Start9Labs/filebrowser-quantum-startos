@@ -5,6 +5,7 @@ import {
   databaseFile,
   legacyDatabaseFile,
   rootPath,
+  sourceName,
   defaultSessionHours,
   uiPort,
 } from '../utils'
@@ -18,7 +19,7 @@ const loggingSchema = z.looseObject({
 // the source's path. "Files" is unusable, it collides with the /files route.
 const sourceSchema = z.looseObject({
   path: z.literal(rootPath).catch(rootPath),
-  name: z.literal('Storage').catch('Storage'),
+  name: z.literal(sourceName).catch(sourceName),
 })
 
 const httpSchema = z.looseObject({
