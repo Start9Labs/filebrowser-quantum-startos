@@ -45,9 +45,12 @@ CREATE TEMP TABLE _enforced AS
     AND json_extract(i.value, '$.enforced')
     AND ${movesLink("i.value -> '$.link'")};
 
--- Migrated shortcuts retain their destinations and enforced template equivalence.
+-- Every shortcut keeps its destination and every enforced copy equals its template. One template
+-- cannot serve a root-scoped account (T becomes /Internal Volume/T) and a narrower non-admin one
+-- (T stays T) at once, so a database with both an enforced folder template and a narrower non-admin
+-- account is rejected before anything changes; the transaction rolls back and a retry starts clean.
 CREATE TEMP TABLE _sidebar_destinations (
-  compatible INTEGER CONSTRAINT "Cannot preserve enforced sidebar destinations for folder-scoped accounts; a compatible migration is required." CHECK (compatible = 1)
+  compatible INTEGER CONSTRAINT "FileBrowser Quantum cannot keep enforced sidebar shortcuts pointing at the same folders for accounts limited to a folder. Before updating, in Settings under Sidebar link defaults, stop enforcing every shortcut other than the top-level Data link, or remove the folder limit from every non-admin account; then update again." CHECK (compatible = 1)
 );
 INSERT INTO _sidebar_destinations SELECT 0
 WHERE (SELECT go FROM _go)
