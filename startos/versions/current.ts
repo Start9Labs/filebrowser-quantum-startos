@@ -75,9 +75,11 @@ UPDATE shares SET path = '/Internal Volume' || CASE WHEN path IN ('/', '') THEN 
 WHERE (SELECT go FROM _go) AND source = '/srv';
 
 -- 5. Access rules: full index path, directories with a trailing slash ('/docs/sub/', root '/').
---    Two passes because of UNIQUE(source, path).
+--    Two passes because of UNIQUE(source, path). The prefix is lowercase because Quantum 2.1.0
+--    matches rules by lowercased path, and lowercases existing rows only once, on its first start:
+--    a row written with capitals after that would never match again.
 UPDATE access_rules SET path = char(1) || path WHERE (SELECT go FROM _go) AND source = '/srv';
-UPDATE access_rules SET path = '/Internal Volume' || CASE WHEN substr(path, 2) LIKE '/%' THEN '' ELSE '/' END || substr(path, 2)
+UPDATE access_rules SET path = '/internal volume' || CASE WHEN substr(path, 2) LIKE '/%' THEN '' ELSE '/' END || substr(path, 2)
 WHERE (SELECT go FROM _go) AND source = '/srv' AND path LIKE char(1) || '%';
 
 -- 6. index_info: cached scan statistics keyed by top-level directory; drop so they are rebuilt.
@@ -191,7 +193,7 @@ async function importLegacyDatabase(effects: T.Effects) {
 }
 
 export const current = VersionInfo.of({
-  version: '#quantum:2.0.2-stable:5',
+  version: '#quantum:2.1.0-stable:1',
   releaseNotes: {
     en_US:
       'Requires StartOS 0.4.3 or later. **This update changes file paths and URLs: update bookmarks, mapped network drives and scripts afterwards.** Your files now sit in a folder called Internal Volume, so every path gains /Internal Volume, and shared volumes you grant to FileBrowser Quantum in StartOS appear as folders beside it. WebDAV has its own address, listed as WebDAV in StartOS; remap network drives to it. Accounts limited to a folder, share links, access rules and pinned items are carried over and keep pointing at the same files. Accounts that could see everything still can, which now includes any shared volume you grant. Search results are incomplete for a while after updating, while the index is rebuilt.',
