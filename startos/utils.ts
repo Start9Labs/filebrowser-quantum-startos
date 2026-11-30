@@ -21,15 +21,13 @@ export const databasePath = '/database'
 export const configPath = '/config'
 export const cachePath = '/cache'
 
-// StartOS guarantees unique single-segment names; only the package's own folder can collide.
+// Shared folder names stay stable across unrelated grants and revocations.
 export function nameSharedFolders<V extends { name: string }>(volumes: V[]) {
-  const taken = new Set(volumes.map((v) => v.name))
-  return volumes.map((volume) => {
-    if (volume.name !== dataFolder) return volume
-    let n = 2
-    while (taken.has(`${dataFolder} (${n})`)) n++
-    return { ...volume, name: `${dataFolder} (${n})` }
-  })
+  return volumes.map((volume) =>
+    volume.name === dataFolder || volume.name.startsWith('_')
+      ? { ...volume, name: `_${volume.name}` }
+      : volume,
+  )
 }
 
 export const sharedFolderPath = (name: string) => `${rootPath}/${name}`

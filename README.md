@@ -94,7 +94,7 @@ The package declares `sharedVolumes: true`, so StartOS offers it under **System 
 | Read       | read-only  | Browsable; an upload, edit or delete fails with a read-only error |
 | No Access  | none       | The folder is gone                                                |
 
-The folder name is the volume's name, which StartOS keeps unique and free of `/`. A volume named `Internal Volume` is shown as `Internal Volume (2)`, or the next free number.
+The folder name is the volume's name, which StartOS keeps unique and free of `/`. Names equal to `Internal Volume` or starting with `_` gain a leading `_`: `Internal Volume` becomes `_Internal Volume`, and `_Internal Volume` becomes `__Internal Volume`. Granting or revoking another volume never changes an existing folder's name.
 
 **Who sees a shared volume** follows from Quantum's ordinary scopes. An account whose scope is `/` — every account, unless an admin narrowed it — sees `Internal Volume` and every granted volume. An account scoped to `/Internal Volume`, or to a folder inside it, sees none of them. A scope is a single path, so "Internal Volume and one volume but not another" is done with an access rule denying the other folder, not with the scope.
 
@@ -104,7 +104,7 @@ A granted volume that cannot be mounted — a network share that is offline, an 
 
 Shared volumes are user-owned and are not part of this package's data: they are not `chown`ed, not included in the service backup, and not removed on uninstall.
 
-Every volume must be owned by uid 1000, which the `chown` oneshot guarantees. Quantum writes and fsyncs a 10 MB probe file into `cacheDir` on every start and treats any I/O error there as fatal, and the database ships mode `0640`, so world-readable is not sufficient.
+The four mounted package volumes must be owned by uid 1000, which the `chown` oneshot guarantees. Quantum writes and fsyncs a 10 MB probe file into `cacheDir` on every start and treats any I/O error there as fatal, and the database ships mode `0640`, so world-readable is not sufficient.
 
 ## File Models
 
@@ -207,7 +207,7 @@ One check on the only daemon, and a second that exists only while at least one s
 
 The endpoint returns HTTP success with a JSON `message` of `ok`, and needs no credentials. The check rejects HTTP errors rather than treating any response as ready. It reflects "the HTTP server is up" rather than "indexing has finished" — search results stay incomplete for a while after the check first passes on a large volume, and that is expected rather than a fault.
 
-A failure means the process is down or crash-looping. On a first start the likeliest cause is ownership on one of the four mounted volumes, which the `chown` oneshot exists to prevent: Quantum aborts on `cacheDir failed to create test file: permission denied` or `could not open database: permission denied`, and a `/srv` left root-owned instead lets browsing work while every write returns 403.
+A failure means the process is down or crash-looping. On a first start the likeliest cause is ownership on one of the four mounted volumes, which the `chown` oneshot exists to prevent: Quantum aborts on `cacheDir failed to create test file: permission denied` or `could not open database: permission denied`, and a `/srv/Internal Volume` left root-owned instead lets browsing work while writes to the package's files return 403.
 
 ## Backups and Restore
 

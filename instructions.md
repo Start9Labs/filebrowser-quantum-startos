@@ -53,7 +53,7 @@ The first thing you see is a short list of folders. **Internal Volume** holds th
 
 1. In StartOS, open **System → Shared Volumes** and create a volume, or pick one you already have.
 2. Give FileBrowser Quantum access to it, either there or on this service's **Shared Volumes** tab. **Read** lets people browse and download; **Read/write** also lets them upload, rename and delete.
-3. FileBrowser Quantum restarts by itself, and the volume appears as a folder beside **Internal Volume**, under the volume's name.
+3. FileBrowser Quantum restarts by itself, and the volume appears as a folder beside **Internal Volume**, under the volume's name. Names equal to **Internal Volume** or starting with `_` gain a leading `_` to keep the folders distinct.
 
 Things to know before you grant one:
 

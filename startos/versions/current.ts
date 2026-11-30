@@ -17,8 +17,10 @@ import {
 } from '../utils'
 import { switchFromFileBrowser } from './v1.5.8-stable_1-quantum'
 
+const internalIndexPathSql = `'/Internal Volume' || CASE WHEN path IN ('/', '') THEN '' WHEN path LIKE '/%' THEN path ELSE '/' || path END`
+
 // Guarded by its own marker row, so a second run changes nothing.
-const moveUnderInternalSql = `
+const moveUnderInternalSql = (hasFolderQuotas: boolean) => `
 -- Moves everything keyed under source '/srv' one level down into '/Internal Volume'.
 -- A scope of '/' (or '') stays '/', admin or not; only narrower scopes gain '/Internal Volume'.
 .bail on
@@ -71,7 +73,7 @@ WHERE (SELECT go FROM _go)
   AND json_type(user_data, '$.pinnedItems."/srv"') = 'object';
 
 -- 4. Shares: path is the full index path, no trailing slash ('/docs/b.txt', '/docs/sub').
-UPDATE shares SET path = '/Internal Volume' || CASE WHEN path IN ('/', '') THEN '' WHEN path LIKE '/%' THEN path ELSE '/' || path END
+UPDATE shares SET path = ${internalIndexPathSql}
 WHERE (SELECT go FROM _go) AND source = '/srv';
 
 -- 5. Access rules: full index path, directories with a trailing slash ('/docs/sub/', root '/').
@@ -81,6 +83,14 @@ WHERE (SELECT go FROM _go) AND source = '/srv';
 UPDATE access_rules SET path = char(1) || path WHERE (SELECT go FROM _go) AND source = '/srv';
 UPDATE access_rules SET path = '/internal volume' || CASE WHEN substr(path, 2) LIKE '/%' THEN '' ELSE '/' END || substr(path, 2)
 WHERE (SELECT go FROM _go) AND source = '/srv' AND path LIKE char(1) || '%';
+
+-- Folder quotas remain attached to the same files.
+${
+  hasFolderQuotas
+    ? `UPDATE quotas SET path = ${internalIndexPathSql}
+WHERE (SELECT go FROM _go) AND source = '/srv';`
+    : ''
+}
 
 -- 6. index_info: cached scan statistics keyed by top-level directory; drop so they are rebuilt.
 DELETE FROM index_info WHERE (SELECT go FROM _go) AND path = '/srv';
@@ -104,7 +114,6 @@ async function moveUnderInternalFolder(effects: T.Effects) {
     await importLegacyDatabase(effects)
   }
   const script = 'move-under-internal.sql'
-  await fs.writeFile(database.subpath(script), moveUnderInternalSql)
   try {
     await sdk.SubContainer.withTemp(
       effects,
@@ -116,11 +125,22 @@ async function moveUnderInternalFolder(effects: T.Effects) {
         readonly: false,
       }),
       'move-under-internal',
-      (sub) =>
-        sub.execFail(
+      async (sub) => {
+        const { stdout } = await sub.execFail([
+          'sqlite3',
+          '-bail',
+          databaseFile,
+          "SELECT EXISTS (SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'quotas');",
+        ])
+        await fs.writeFile(
+          database.subpath(script),
+          moveUnderInternalSql(String(stdout).trim() === '1'),
+        )
+        await sub.execFail(
           ['sqlite3', '-bail', databaseFile, `.read ${databasePath}/${script}`],
           { user: 'root', timeout: null },
-        ),
+        )
+      },
     )
   } finally {
     await fs.rm(database.subpath(script), { force: true })
