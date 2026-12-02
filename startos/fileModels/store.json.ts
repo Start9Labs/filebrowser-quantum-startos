@@ -2,9 +2,10 @@ import { FileHelper, z } from '@start9labs/start-sdk'
 import { sdk } from '../sdk'
 
 const shape = z.looseObject({
-  // Set by the action, and by the sidegrade migration since a converted File
-  // Browser database already carries working credentials.
+  // Switches and upgrade repairs must reject File Browser's install password.
   adminInitialized: z.boolean().optional().catch(undefined),
+  // File Browser's flag, carried over by a switch; false until its password was set.
+  adminPasswordSet: z.boolean().optional().catch(undefined),
 })
 
 export const storeJson = FileHelper.json(

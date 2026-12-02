@@ -1,5 +1,6 @@
-import { T, YAML } from '@start9labs/start-sdk'
+import { SubContainer, T, YAML } from '@start9labs/start-sdk'
 import * as fs from 'fs/promises'
+import type { manifest } from './manifest'
 import { sdk } from './sdk'
 
 // Upstream defaults to 80. The image runs as uid 1000 with no
@@ -34,10 +35,13 @@ export const sharedFolderPath = (name: string) => `${rootPath}/${name}`
 
 export const legacyDatabaseName = 'filebrowser.db'
 export const legacyDatabaseFile = `${databasePath}/${legacyDatabaseName}`
-export const databaseFile = `${databasePath}/filebrowser.sqlite`
+const databaseName = 'filebrowser.sqlite'
+export const databaseFile = `${databasePath}/${databaseName}`
 export const configFile = `${configPath}/config.yaml`
 
 export const adminUsername = 'admin'
+// File Browser's install-time admin password, replaced by its Set Admin Password.
+export const fileBrowserInstallPassword = 'taxationistheft'
 
 // Matches the File Browser package's default, so a switch does not silently
 // change how long sessions last.
@@ -80,9 +84,108 @@ export async function migrateSQLiteConfig(effects: T.Effects) {
   await configYaml.write(effects, config)
 }
 
-export async function convertFileBrowserDatabase(effects: T.Effects) {
+async function acceptsFileBrowserInstallPassword(
+  subcontainer: SubContainer<typeof manifest>,
+): Promise<boolean> {
+  return (
+    (
+      await subcontainer.exec([
+        'curl',
+        '--fail',
+        '--silent',
+        '--output',
+        '/dev/null',
+        '-X',
+        'POST',
+        '-H',
+        `X-Password: ${fileBrowserInstallPassword}`,
+        `http://localhost:${uiPort}/api/auth/login?username=${adminUsername}`,
+      ])
+    ).exitCode === 0
+  )
+}
+
+// Checks SQLite when present, not its retained BoltDB import source.
+export async function quantumUsesFileBrowserInstallPassword(
+  effects: T.Effects,
+): Promise<boolean> {
+  if (
+    !(await nonEmptyFile(sdk.volumes.database.subpath(databaseName))) &&
+    !(await nonEmptyFile(sdk.volumes.database.subpath(legacyDatabaseName)))
+  )
+    return false
+  const { configYaml } = await import('./fileModels/config.yaml')
+  const config = await configYaml.read().once()
+  if (!config) throw new Error('FileBrowser configuration is missing')
+  const probeConfigName = 'config.check-admin.yaml'
+  const probeConfigFile = `${configPath}/${probeConfigName}`
+  await fs.writeFile(
+    sdk.volumes.config.subpath(probeConfigName),
+    YAML.stringify({
+      ...config,
+      http: {
+        ...config.http,
+        listen: '127.0.0.1',
+        baseURL: '/',
+        socket: '',
+        tlsKey: '',
+        tlsCert: '',
+      },
+    }),
+  )
+  let installPasswordWorks = false
+  try {
+    await sdk.SubContainer.withTemp(
+      effects,
+      { imageId: 'filebrowser' },
+      mounts,
+      'check-admin',
+      async (subcontainer) => {
+        await subcontainer.execFail(chownCommand, {
+          user: 'root',
+          timeout: null,
+        })
+        await sdk.Daemons.of(effects)
+          .addDaemon('check-admin', {
+            subcontainer,
+            exec: {
+              command: ['filebrowser'],
+              env: {
+                FILEBROWSER_CONFIG: probeConfigFile,
+                FILEBROWSER_DATABASE_PATH: databaseFile,
+              },
+            },
+            ready: {
+              display: null,
+              fn: async () => {
+                const health = await sdk.healthCheck.runHealthScript(
+                  healthCommand,
+                  subcontainer,
+                  { errorMessage: 'Waiting to check the admin password' },
+                )
+                if (health.result === 'success')
+                  installPasswordWorks =
+                    await acceptsFileBrowserInstallPassword(subcontainer)
+                return health
+              },
+            },
+            requires: [],
+          })
+          .runUntilSuccess(null)
+      },
+    )
+  } finally {
+    await fs.rm(sdk.volumes.config.subpath(probeConfigName), { force: true })
+  }
+  return installPasswordWorks
+}
+
+// Resolves true when the converted admin still accepts File Browser's install password.
+export async function convertFileBrowserDatabase(
+  effects: T.Effects,
+): Promise<boolean> {
   if (!(await nonEmptyFile(sdk.volumes.database.subpath(legacyDatabaseName))))
-    return
+    return false
   const { configYaml } = await import('./fileModels/config.yaml')
   await configYaml.merge(effects, {})
   const config = await configYaml.read().once()
@@ -101,6 +204,7 @@ export async function convertFileBrowserDatabase(effects: T.Effects) {
       },
     }),
   )
+  let installPasswordWorks = false
   try {
     await sdk.SubContainer.withTemp(
       effects,
@@ -126,10 +230,20 @@ export async function convertFileBrowserDatabase(effects: T.Effects) {
             },
             ready: {
               display: null,
-              fn: () =>
-                sdk.healthCheck.runHealthScript(healthCommand, subcontainer, {
-                  errorMessage: 'Waiting for File Browser database conversion',
-                }),
+              fn: async () => {
+                const health = await sdk.healthCheck.runHealthScript(
+                  healthCommand,
+                  subcontainer,
+                  {
+                    errorMessage:
+                      'Waiting for File Browser database conversion',
+                  },
+                )
+                if (health.result === 'success')
+                  installPasswordWorks =
+                    await acceptsFileBrowserInstallPassword(subcontainer)
+                return health
+              },
             },
             requires: [],
           })
@@ -139,6 +253,7 @@ export async function convertFileBrowserDatabase(effects: T.Effects) {
   } finally {
     await fs.rm(sdk.volumes.config.subpath('config.v1.yaml'), { force: true })
   }
+  return installPasswordWorks
 }
 
 export const mounts = sdk.Mounts.of()

@@ -6,7 +6,11 @@ import { promisify } from 'util'
 import { configYaml } from '../fileModels/config.yaml'
 import { storeJson } from '../fileModels/store.json'
 import { sdk } from '../sdk'
-import { legacyDatabaseName, nonEmptyFile } from '../utils'
+import {
+  convertFileBrowserDatabase,
+  legacyDatabaseName,
+  nonEmptyFile,
+} from '../utils'
 
 const { main, database, data, config } = sdk.volumes
 const dbFile = database.subpath(legacyDatabaseName)
@@ -82,8 +86,16 @@ export async function switchFromFileBrowser(effects: T.Effects) {
   if (tokenExpirationHours)
     await configYaml.merge(effects, { auth: { tokenExpirationHours } })
 
+  const adminPasswordSet = await storeJson
+    .read((s) => s.adminPasswordSet)
+    .once()
+  const installPasswordWorks = await convertFileBrowserDatabase(effects)
   // A switch without a database must still require initial credentials.
-  if (await nonEmptyFile(dbFile))
+  if (
+    (await nonEmptyFile(dbFile)) &&
+    adminPasswordSet !== false &&
+    !installPasswordWorks
+  )
     await storeJson.merge(effects, { adminInitialized: true })
 }
 

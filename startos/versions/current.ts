@@ -6,7 +6,6 @@ import {
   cachePath,
   configFile,
   configPath,
-  convertFileBrowserDatabase,
   databaseFile,
   databasePath,
   healthCommand,
@@ -248,7 +247,7 @@ async function importLegacyDatabase(effects: T.Effects) {
 }
 
 export const current = VersionInfo.of({
-  version: '#quantum:2.1.0-stable:1',
+  version: '#quantum:2.1.0-stable:2',
   releaseNotes: {
     en_US:
       'Requires StartOS 0.4.3 or later. **This update changes file paths and URLs: update bookmarks, mapped network drives and scripts afterwards.** Your files now sit in a folder called Internal Volume, so every path gains /Internal Volume, and shared volumes you grant to FileBrowser Quantum in StartOS appear as folders beside it. WebDAV has its own address, listed as WebDAV in StartOS; remap network drives to it. Accounts limited to a folder, share links, access rules and pinned items are carried over and keep pointing at the same files. Administrator sidebar defaults that point into a folder now point inside Internal Volume; for accounts limited to a folder, check those shortcuts afterwards. Accounts that could see everything still can, which now includes any shared volume you grant. Search results are incomplete for a while after updating, while the index is rebuilt.',
@@ -269,7 +268,6 @@ export const current = VersionInfo.of({
       ['^2']: {
         up: async ({ effects }) => {
           await switchFromFileBrowser(effects)
-          await convertFileBrowserDatabase(effects)
           await migrateSQLiteConfig(effects)
         },
       },

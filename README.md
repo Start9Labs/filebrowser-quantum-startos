@@ -121,7 +121,7 @@ The migration writes a temporary `config.v1.yaml` for the legacy converter and r
 
 **Yours:** `auth.tokenExpirationHours`, through Set Session Timeout. It is the only key the package may ever write under `auth`. A non-empty `auth.adminPassword` makes Quantum reset that user's password on _every_ start, which would both destroy a password carried over from File Browser and stop the user from ever setting their own — so the field is not emitted at all, and the admin credential is applied through the upstream CLI instead.
 
-`startos.json` holds one flag, `adminInitialized`. It is set by Set Admin Password and by the switch migration when a File Browser database is present — that database already carries working credentials — and it is what the install task tests and what makes Set Admin Password ask for confirmation. Clearing it by hand re-raises that task.
+`startos.json` holds one flag, `adminInitialized`. It is set by Set Admin Password and by the switch migration when a File Browser database is present and its admin password was set — that database then carries working credentials — and it is what the install task tests and what makes Set Admin Password ask for confirmation. Clearing it by hand re-raises that task. A switch may also carry File Browser's `adminPasswordSet` flag; `false` means File Browser's install password was never replaced, and Set Admin Password removes the key.
 
 Everything else about Quantum — users, permissions, shares, access rules, branding — lives in its database rather than in a file, and is configured inside the application.
 
@@ -148,9 +148,9 @@ Upstream listens on 80 and the image exposes it, but the image also runs as uid 
 
 There are two paths in, and they differ in whether you are asked for anything.
 
-**Switching from File Browser.** The migration adopts its database, files and session timeout, including data still held in `main` by a legacy install, and marks credentials initialized when a database exists. It runs the legacy Quantum image temporarily to translate File Browser's user records before the SQLite importer sees them. Direct SQLite import cannot translate File Browser's `perm` fields; the intermediate conversion retains administrator rights and passwords. A switch with no database still raises the initial credential task.
+**Switching from File Browser.** The migration adopts its database, files and session timeout, including data still held in `main` by a legacy install, and marks credentials initialized when a database exists, unless File Browser's `adminPasswordSet` is `false` or `admin` still signs in with File Browser's install password. It runs the legacy Quantum image temporarily to translate File Browser's user records before the SQLite importer sees them, and tries that sign-in against it once it is ready. Direct SQLite import cannot translate File Browser's `perm` fields; the intermediate conversion retains administrator rights and passwords. A switch with no database, or one whose admin password was never set, still raises the initial credential task.
 
-**Updating an existing Quantum install.** The historical migration repairs unfinished legacy-volume switches first. The new migration normalizes the BoltDB through the legacy image and writes the SQLite configuration, dropping the obsolete `server.port`. On the first normal start, upstream imports users, shares, access rules and signing state into `/database/filebrowser.sqlite`; it keeps the BoltDB and rebuilds the search index as needed. Reserve extra disk space and allow startup time for the import. Later starts use SQLite without reimporting the old data.
+**Updating an existing Quantum install.** The historical migration repairs unfinished legacy-volume switches first. The new migration normalizes the BoltDB through the legacy image and writes the SQLite configuration, dropping the obsolete `server.port`. When it first opens the new database, upstream imports users, shares, access rules and signing state into `/database/filebrowser.sqlite`; it keeps the BoltDB and rebuilds the search index as needed. Reserve extra disk space and allow startup time for the import. Later starts use SQLite without reimporting the old data. The credential repair checks the active Quantum database for File Browser's install password, including installs that already switched without recording `adminPasswordSet`. It requires Set Admin Password if that password still works or the carried-over flag is `false`; it never treats the retained BoltDB as authoritative when SQLite exists.
 
 The legacy repair keeps a displaced Quantum database as `filebrowser.quantum-<date>.db`. Colliding files or folders are renamed to `<name> (File Browser)` and logged rather than overwritten. A downgrade from SQLite is prohibited; the retained BoltDB does not contain any subsequent account or share changes.
 
@@ -186,11 +186,11 @@ Quantum binds its configuration once at startup and has no watcher, so the resta
 
 ## Tasks
 
-One task, raised on a fresh install (or a switch with no database to carry), and it blocks the service until you clear it.
+One task, raised on a fresh install (or a switch with no database or no admin password to carry), and it blocks the service until you clear it.
 
-| Task               | Severity   | Raised when                                                                                          | Cleared when    |
-| ------------------ | ---------- | ---------------------------------------------------------------------------------------------------- | --------------- |
-| Set Admin Password | `critical` | The store has no admin credential — a fresh install, or a switch that found no File Browser database | The action runs |
+| Task               | Severity   | Raised when                                                                                                                                    | Cleared when    |
+| ------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| Set Admin Password | `critical` | The store has no admin credential — a fresh install, or a switch that found no File Browser database or one whose admin password was never set | The action runs |
 
 The condition is re-evaluated on every init, so the task returns if `adminInitialized` is ever cleared.
 
@@ -269,7 +269,7 @@ actions:
   - set-admin-password # only-stopped; warns once adminInitialized is set
   - set-expiration
 tasks:
-  - { action: set-admin-password, severity: critical } # fresh install, or a switch with no database
+  - { action: set-admin-password, severity: critical } # fresh install, or a switch with no database or unset admin password
 health_checks:
   - primary # the daemon's ready check, displayed "Web Interface"
   - shared-volumes # only while a shared volume is granted; fails naming volumes that did not mount
