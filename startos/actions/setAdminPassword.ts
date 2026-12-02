@@ -62,7 +62,9 @@ export const setAdminPassword = sdk.Action.withoutInput(
       },
     )
 
-    await storeJson.merge(effects, { adminInitialized: true })
+    const { adminPasswordSet: _, ...store } =
+      (await storeJson.read().once()) ?? {}
+    await storeJson.write(effects, { ...store, adminInitialized: true })
 
     return {
       version: '1',
