@@ -14,7 +14,7 @@ Compared to File Browser you also get search that returns results as you type, p
 
 ## Switching from File Browser
 
-If you already run File Browser, this is the same marketplace listing — open it and switch the flavor. Your files, your user accounts and everyone's existing passwords come across; you sign in exactly as before and there is no admin password to set.
+If you already run File Browser, this is the same marketplace listing — open it and switch the flavor. Your files, your user accounts and everyone's existing passwords come across; you sign in exactly as before and there is no admin password to set. The one exception is a File Browser whose admin password was never set: run **Set Admin Password** when StartOS asks, before the service starts.
 
 **Read this before you switch.** Two things do not come across:
 
