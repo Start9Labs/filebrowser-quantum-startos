@@ -23,7 +23,7 @@ export const setInterfaces = sdk.setupInterfaces(async ({ effects }) => {
     name: i18n('WebDAV'),
     id: 'webdav',
     description: i18n(
-      'Map your files as a network drive, signing in with your FileBrowser Quantum username and password',
+      'Map your files as a network drive using a FileBrowser Quantum API token as the password',
     ),
     type: 'api',
     masked: false,

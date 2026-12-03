@@ -65,7 +65,9 @@ Things to know before you grant one:
 
 ### Connecting as a network drive
 
-Use the **WebDAV** address to map your files as a drive in Windows Explorer, macOS Finder, or a Linux file manager. Sign in with your FileBrowser Quantum username and password.
+In FileBrowser Quantum, go to **Settings → API Tokens** and create a token without customization. If you do not see **API Tokens**, ask your FileBrowser Quantum administrator to enable API access for your account.
+
+Connect your WebDAV client to the **WebDAV** address from StartOS. Use the API token as the password, not your account password. If your client requires a username, enter your account name; Quantum checks only the token. See the [upstream WebDAV guide](https://filebrowserquantum.com/en/docs/features/webdav/) for client-specific help.
 
 ### Actions
 

@@ -4,13 +4,13 @@ import * as path from 'path'
 import { sdk } from '../sdk'
 import {
   cachePath,
-  configFile,
   configPath,
   databaseFile,
   databasePath,
-  healthCommand,
+  filebrowserEnv,
   legacyDatabaseName,
   migrateSQLiteConfig,
+  mountsForDataPath,
   nonEmptyFile,
   rootPath,
 } from '../utils'
@@ -142,8 +142,6 @@ COMMIT;
 async function moveUnderInternalFolder(effects: T.Effects) {
   const { database, cache } = sdk.volumes
   if (!(await nonEmptyFile(database.subpath(path.basename(databaseFile))))) {
-    // Nothing has been stored yet, or it is still in the legacy database,
-    // which Quantum only imports when it starts.
     if (!(await nonEmptyFile(database.subpath(legacyDatabaseName)))) return
     await importLegacyDatabase(effects)
   }
@@ -184,64 +182,23 @@ async function moveUnderInternalFolder(effects: T.Effects) {
   await fs.rm(cache.subpath('sql'), { recursive: true, force: true })
 }
 
-// Runs Quantum once, in the layout the legacy database was written for, so
-// its importer creates the SQLite database before the paths are moved.
+// Imports BoltDB against the old layout without opening a listener.
 async function importLegacyDatabase(effects: T.Effects) {
   await migrateSQLiteConfig(effects)
   await sdk.SubContainer.withTemp(
     effects,
     { imageId: 'filebrowser' },
-    sdk.Mounts.of()
-      .mountVolume({
-        volumeId: 'data',
-        subpath: null,
-        mountpoint: rootPath,
-        readonly: false,
-      })
-      .mountVolume({
-        volumeId: 'database',
-        subpath: null,
-        mountpoint: databasePath,
-        readonly: false,
-      })
-      .mountVolume({
-        volumeId: 'config',
-        subpath: null,
-        mountpoint: configPath,
-        readonly: false,
-      })
-      .mountVolume({
-        volumeId: 'cache',
-        subpath: null,
-        mountpoint: cachePath,
-        readonly: false,
-      }),
+    mountsForDataPath(rootPath),
     'import-filebrowser',
     async (subcontainer) => {
       await subcontainer.execFail(
         ['chown', '-R', '1000:1000', databasePath, configPath, cachePath],
         { user: 'root', timeout: null },
       )
-      await sdk.Daemons.of(effects)
-        .addDaemon('import', {
-          subcontainer,
-          exec: {
-            command: sdk.useEntrypoint(),
-            env: {
-              FILEBROWSER_CONFIG: configFile,
-              FILEBROWSER_DATABASE_PATH: databaseFile,
-            },
-          },
-          ready: {
-            display: null,
-            fn: () =>
-              sdk.healthCheck.runHealthScript(healthCommand, subcontainer, {
-                errorMessage: 'Waiting for the legacy database import',
-              }),
-          },
-          requires: [],
-        })
-        .runUntilSuccess(null)
+      await subcontainer.execFail(['filebrowser', 'init'], {
+        env: filebrowserEnv,
+        timeout: null,
+      })
     },
   )
 }

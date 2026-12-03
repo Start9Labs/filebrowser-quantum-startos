@@ -3,8 +3,7 @@ import { i18n } from './i18n'
 import { sdk } from './sdk'
 import {
   chownCommand,
-  configFile,
-  databaseFile,
+  filebrowserEnv,
   healthCommand,
   mounts,
   nameSharedFolders,
@@ -49,12 +48,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
       subcontainer,
       exec: {
         command: sdk.useEntrypoint(),
-        env: {
-          // The image bakes both of these at /home/filebrowser/data, which
-          // nothing mounts.
-          FILEBROWSER_CONFIG: configFile,
-          FILEBROWSER_DATABASE_PATH: databaseFile,
-        },
+        env: filebrowserEnv,
       },
       ready: {
         display: i18n('Web Interface'),

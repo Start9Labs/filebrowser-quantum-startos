@@ -38,6 +38,11 @@ export const legacyDatabaseFile = `${databasePath}/${legacyDatabaseName}`
 const databaseName = 'filebrowser.sqlite'
 export const databaseFile = `${databasePath}/${databaseName}`
 export const configFile = `${configPath}/config.yaml`
+// The image defaults to paths outside the mounted volumes.
+export const filebrowserEnv = {
+  FILEBROWSER_CONFIG: configFile,
+  FILEBROWSER_DATABASE_PATH: databaseFile,
+}
 
 export const adminUsername = 'admin'
 // File Browser's install-time admin password, replaced by its Set Admin Password.
@@ -150,10 +155,7 @@ export async function quantumUsesFileBrowserInstallPassword(
             subcontainer,
             exec: {
               command: ['filebrowser'],
-              env: {
-                FILEBROWSER_CONFIG: probeConfigFile,
-                FILEBROWSER_DATABASE_PATH: databaseFile,
-              },
+              env: { ...filebrowserEnv, FILEBROWSER_CONFIG: probeConfigFile },
             },
             ready: {
               display: null,
@@ -256,28 +258,31 @@ export async function convertFileBrowserDatabase(
   return installPasswordWorks
 }
 
-export const mounts = sdk.Mounts.of()
-  .mountVolume({
-    volumeId: 'data',
-    subpath: null,
-    mountpoint: dataPath,
-    readonly: false,
-  })
-  .mountVolume({
-    volumeId: 'database',
-    subpath: null,
-    mountpoint: databasePath,
-    readonly: false,
-  })
-  .mountVolume({
-    volumeId: 'config',
-    subpath: null,
-    mountpoint: configPath,
-    readonly: false,
-  })
-  .mountVolume({
-    volumeId: 'cache',
-    subpath: null,
-    mountpoint: cachePath,
-    readonly: false,
-  })
+export const mountsForDataPath = (mountpoint: string) =>
+  sdk.Mounts.of()
+    .mountVolume({
+      volumeId: 'data',
+      subpath: null,
+      mountpoint,
+      readonly: false,
+    })
+    .mountVolume({
+      volumeId: 'database',
+      subpath: null,
+      mountpoint: databasePath,
+      readonly: false,
+    })
+    .mountVolume({
+      volumeId: 'config',
+      subpath: null,
+      mountpoint: configPath,
+      readonly: false,
+    })
+    .mountVolume({
+      volumeId: 'cache',
+      subpath: null,
+      mountpoint: cachePath,
+      readonly: false,
+    })
+
+export const mounts = mountsForDataPath(dataPath)

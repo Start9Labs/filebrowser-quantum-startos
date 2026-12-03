@@ -14,7 +14,7 @@ const dict = {
   'Web UI': 4,
   'The web interface of FileBrowser Quantum': 5,
   WebDAV: 22,
-  'Map your files as a network drive, signing in with your FileBrowser Quantum username and password': 23,
+  'Map your files as a network drive using a FileBrowser Quantum API token as the password': 23,
 
   // actions/setAdminPassword.ts
   'Set Admin Password': 6,

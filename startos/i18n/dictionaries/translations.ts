@@ -25,7 +25,7 @@ export default {
     20: 'No disponibles: ${names}',
     21: 'Se muestran como carpetas junto a Internal Volume: ${names}',
     22: 'WebDAV',
-    23: 'Asigna tus archivos como unidad de red e inicia sesión con tu usuario y contraseña de FileBrowser Quantum',
+    23: 'Conecta tus archivos como unidad de red usando un token de API de FileBrowser Quantum como contraseña',
   },
   de_DE: {
     0: 'FileBrowser Quantum wird gestartet',
@@ -51,7 +51,7 @@ export default {
     20: 'Nicht verfügbar: ${names}',
     21: 'Als Ordner neben Internal Volume angezeigt: ${names}',
     22: 'WebDAV',
-    23: 'Binden Sie Ihre Dateien als Netzlaufwerk ein und melden Sie sich mit Ihrem FileBrowser-Quantum-Benutzernamen und -Passwort an',
+    23: 'Binden Sie Ihre Dateien als Netzlaufwerk ein und verwenden Sie ein FileBrowser-Quantum-API-Token als Passwort',
   },
   pl_PL: {
     0: 'Uruchamianie FileBrowser Quantum',
@@ -77,7 +77,7 @@ export default {
     20: 'Niedostępne: ${names}',
     21: 'Widoczne jako foldery obok Internal Volume: ${names}',
     22: 'WebDAV',
-    23: 'Podłącz swoje pliki jako dysk sieciowy, logując się nazwą użytkownika i hasłem FileBrowser Quantum',
+    23: 'Podłącz swoje pliki jako dysk sieciowy, używając tokenu API FileBrowser Quantum jako hasła',
   },
   fr_FR: {
     0: 'Démarrage de FileBrowser Quantum',
@@ -103,6 +103,6 @@ export default {
     20: 'Indisponibles : ${names}',
     21: 'Affichés comme dossiers à côté de Internal Volume : ${names}',
     22: 'WebDAV',
-    23: 'Connectez vos fichiers comme lecteur réseau, en vous identifiant avec votre nom d’utilisateur et votre mot de passe FileBrowser Quantum',
+    23: 'Connectez vos fichiers comme lecteur réseau en utilisant un jeton d’API FileBrowser Quantum comme mot de passe',
   },
 } satisfies Record<string, LangDict>
