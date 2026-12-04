@@ -6,10 +6,16 @@ const dict = {
   'Web Interface': 1,
   'The web interface is ready': 2,
   'The web interface is not ready': 3,
+  'Shared Volumes': 19,
+  'Not available: ${names}': 20,
+  'Shown as folders beside Internal Volume: ${names}': 21,
+  'Not shown, their names differ only in letter case: ${names}': 24,
 
   // interfaces.ts
   'Web UI': 4,
   'The web interface of FileBrowser Quantum': 5,
+  WebDAV: 22,
+  'Map your files as a network drive using a FileBrowser Quantum API token as the password': 23,
 
   // actions/setAdminPassword.ts
   'Set Admin Password': 6,

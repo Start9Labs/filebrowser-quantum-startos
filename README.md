@@ -20,6 +20,8 @@
 
 - [Image and Container Runtime](#image-and-container-runtime)
 - [Volume and Data Layout](#volume-and-data-layout)
+  - [The top level](#the-top-level)
+  - [Shared volumes](#shared-volumes)
 - [File Models](#file-models)
 - [Dependencies](#dependencies)
 - [Network Access and Interfaces](#network-access-and-interfaces)
@@ -49,7 +51,7 @@ Package versions retain upstream's `-stable` suffix even though ExVer sorts suff
 
 The Docker namespace is `gtstef`, not `gtsteffaniak`; the full name resolves only on GHCR, which mirrors the same digests.
 
-A `chown` oneshot runs as root before the daemon on every start, handing the four volumes it mounts to uid 1000. The Set Admin Password action uses its own short-lived subcontainer, `setadmin`, and repeats the same `chown` there because on a fresh install the daemon's oneshot has not run yet.
+A `chown` oneshot runs as root before the daemon on every start, handing the four package volumes it mounts to uid 1000. It names `/srv/Internal Volume`, never `/srv`, so it cannot reach a shared volume, whose files belong to the user and to every other service granted it. The Set Admin Password action uses its own short-lived subcontainer, `setadmin`, and repeats the same `chown` there because on a fresh install the daemon's oneshot has not run yet.
 
 `FILEBROWSER_CONFIG` and `FILEBROWSER_DATABASE_PATH` override the image's unmounted paths under `/home/filebrowser/data`. The configuration also pins `server.database.path` to the mounted SQLite database. The legacy converter alone uses `FILEBROWSER_DATABASE` and disables its misleading per-user automatic BoltDB backups with `FILEBROWSER_DISABLE_AUTOMATIC_BACKUP`.
 
@@ -57,19 +59,52 @@ A `chown` oneshot runs as root before the daemon on every start, handing the fou
 
 Five volumes. `data`, `database`, `config` and `main` are inherited from `filebrowser-startos` and keep their ids, because a switch reuses them in place.
 
-| Volume     | Mount Point | Purpose                                                                                |
-| ---------- | ----------- | -------------------------------------------------------------------------------------- |
-| `data`     | `/srv`      | The user's files — sibling packages mount this volume by name as a library             |
-| `database` | `/database` | `filebrowser.sqlite`, SQLite journals, and the retained `filebrowser.db` import source |
-| `config`   | `/config`   | The generated `config.yaml` and the package store                                      |
-| `cache`    | `/cache`    | The search index, thumbnails and generated icons                                       |
-| `main`     | —           | Empty, except where a legacy File Browser install left its data                        |
+| Volume     | Mount Point            | Purpose                                                                                |
+| ---------- | ---------------------- | -------------------------------------------------------------------------------------- |
+| `data`     | `/srv/Internal Volume` | The user's files — sibling packages mount this volume by name as a library             |
+| `database` | `/database`            | `filebrowser.sqlite`, SQLite journals, and the retained `filebrowser.db` import source |
+| `config`   | `/config`              | The generated `config.yaml` and the package store                                      |
+| `cache`    | `/cache`               | The search index, thumbnails and generated icons                                       |
+| `main`     | —                      | Empty, except where a legacy File Browser install left its data                        |
 
 `cache` is new relative to File Browser and is not optional. `server.cacheDir` defaults to the relative string `tmp`, which resolves against the process working directory and would put the search index on ephemeral storage, rebuilding it on every restart with nothing to indicate it. It must be an absolute path on a real volume, which is what the model enforces.
 
-Quantum writes nothing into `/srv` — verified by diffing the tree across a full run including indexing. That matters because the volume is shared with other packages.
+Quantum writes nothing into the `data` volume by itself — verified by diffing the tree across a full run including indexing. That matters because the volume is shared with other packages.
 
-Every volume must be owned by uid 1000, which the `chown` oneshot guarantees. Quantum writes and fsyncs a 10 MB probe file into `cacheDir` on every start and treats any I/O error there as fatal, and the database ships mode `0640`, so world-readable is not sufficient.
+### The top level
+
+Quantum serves one source, `/srv`, shown as **Data**. `/srv` is not a volume: the package bind-mounts the image's own `/srv` read-only onto itself, then attaches each volume as a separate mount beneath it.
+
+| Entry             | What it is                                 |
+| ----------------- | ------------------------------------------ |
+| `Internal Volume` | The `data` volume                          |
+| `<volume name>`   | One folder per shared volume granted to it |
+
+Entries in `/srv` cannot be created, renamed or removed. Deleting `Internal Volume` or a shared volume's folder, from the web UI, the API or WebDAV, fails with `read-only file system` before Quantum's recursive delete enters the volume. Writing inside a volume still follows its grant and Quantum's own permissions. The set of folders there is rebuilt on every start from the volumes granted at that moment. Sibling packages still mount the `data` volume directly and see only its contents; nothing is mounted inside a package volume.
+
+Every path Quantum stores is relative to `/srv`, so a file in the `data` volume is `/Internal Volume/…`.
+
+### Shared volumes
+
+The package declares `sharedVolumes: true`, so StartOS offers it under **System → Shared Volumes** and on the service's own **Shared Volumes** tab. Each volume granted there is mounted at `/srv/<name>` and appears as a top-level folder beside `Internal Volume`.
+
+| Grant      | Mount      | In Quantum                                                        |
+| ---------- | ---------- | ----------------------------------------------------------------- |
+| Read/write | read/write | An ordinary folder                                                |
+| Read       | read-only  | Browsable; an upload, edit or delete fails with a read-only error |
+| No Access  | none       | The folder is gone                                                |
+
+The folder name is the volume's name, which StartOS keeps unique and free of `/`. Names equal to `Internal Volume` or starting with `_` gain a leading `_`: `Internal Volume` becomes `_Internal Volume`, and `_Internal Volume` becomes `__Internal Volume`. A name containing `\`, exceeding 255 bytes once escaped, or otherwise matching the internal folder's case-insensitive access-rule key uses `_shared-<label> (<volume ID>)`. The label replaces `\` with `-` and is shortened to fit. The reserved prefix keeps generated folders distinct from bare names. Granting or revoking another volume never changes an existing folder's name. Quantum matches access rules by lowercased path, so two granted volumes whose folders differ only in letter case would share rules: neither is mounted, and the `shared-volumes` health check names them until one is renamed or revoked.
+
+**Who sees a shared volume** follows from Quantum's ordinary scopes. An account whose scope is `/` — every account, unless an admin narrowed it — sees `Internal Volume` and every granted volume. An account scoped to `/Internal Volume`, or to a folder inside it, sees none of them. A scope is a single path, so "Internal Volume and one volume but not another" is done with an access rule denying the other folder, not with the scope.
+
+Granting, revoking, renaming or changing the access of a volume restarts the service, because the mounts are made when its container is created. So does a volume becoming available or unavailable. A rename moves the folder, so scopes, shares, access rules and sidebar links that pointed into the old name stop resolving and have to be redone. Quantum stores paths, not volume identities: a different volume later granted under the same bare folder name — after a rename, a deletion or a restore — takes over the scopes, shares, access rules and sidebar links still stored for that path. Access rules carry over even if only the letter case differs.
+
+A granted volume that cannot be mounted — a network share that is offline, an external drive that is unplugged — does not stop the service. `Internal Volume` and the other volumes keep working, and the `shared-volumes` health check names what is missing.
+
+Shared volumes are user-owned and are not part of this package's data: they are not `chown`ed, not included in the service backup, and not removed on uninstall.
+
+The four mounted package volumes must be owned by uid 1000, which the `chown` oneshot guarantees. Quantum writes and fsyncs a 10 MB probe file into `cacheDir` on every start and treats any I/O error there as fatal, and the database ships mode `0640`, so world-readable is not sufficient.
 
 ## File Models
 
@@ -80,7 +115,7 @@ Two models. One is the upstream config file, almost entirely package-owned; the 
 | `config.yaml`  | YAML   | Yes — `FileHelper.yaml` | Every init, the switch migration, Set Session Timeout |
 | `startos.json` | JSON   | Yes — `FileHelper.json` | Install, the switch migration, Set Admin Password     |
 
-**Enforced** in `config.yaml` on every package write: `http.port`, `server.database.path`, `cacheDir`, the served source at `/srv`, logging, and `disableUpdateCheck`, which is on here because StartOS owns updates. `server.database.migrateFrom` is seeded by the upgrade or switch migration only when a non-empty BoltDB exists, and remains set to that retained file; fresh installs leave it empty. Removing that file requires clearing `migrateFrom` too, otherwise upstream refuses to start even after import.
+**Enforced** in `config.yaml` on every package write: `http.port`, `server.database.path`, `cacheDir`, exactly one source — `/srv`, named `Data` — logging, and `disableUpdateCheck`, which is on here because StartOS owns updates. `server.database.migrateFrom` is seeded by the upgrade or switch migration only when a non-empty BoltDB exists, and remains set to that retained file; fresh installs leave it empty. Removing that file requires clearing `migrateFrom` too, otherwise upstream refuses to start even after import.
 
 The migration writes a temporary `config.v1.yaml` for the legacy converter and removes it afterwards. No admin password is added to either configuration.
 
@@ -98,11 +133,12 @@ Those dependents declare unflavored version ranges, which a flavored version sat
 
 ## Network Access and Interfaces
 
-One interface. Nothing is exported for dependent services — a dependent reaches the files through a volume mount instead.
+Two interfaces on one port. Nothing is exported for dependent services — a dependent reaches the files through a volume mount instead.
 
-| Interface | Id   | Type | Port | Description                                   |
-| --------- | ---- | ---- | ---- | --------------------------------------------- |
-| Web UI    | `ui` | ui   | 8080 | The web interface; WebDAV is served at `/dav` |
+| Interface | Id       | Type | Port | Description                                                         |
+| --------- | -------- | ---- | ---- | ------------------------------------------------------------------- |
+| Web UI    | `ui`     | ui   | 8080 | The web interface                                                   |
+| WebDAV    | `webdav` | api  | 8080 | WebDAV at `/dav/Data/`; the HTTP Basic password is a Quantum API token |
 
 The port is bound on the `main` MultiHost and is not masked.
 
@@ -114,7 +150,7 @@ There are two paths in, and they differ in whether you are asked for anything.
 
 **Switching from File Browser.** The migration adopts its database, files and session timeout, including data still held in `main` by a legacy install, and marks credentials initialized when a database exists, unless File Browser's `adminPasswordSet` is `false` or `admin` still signs in with File Browser's install password. It runs the legacy Quantum image temporarily to translate File Browser's user records before the SQLite importer sees them, and tries that sign-in against it once it is ready. Direct SQLite import cannot translate File Browser's `perm` fields; the intermediate conversion retains administrator rights and passwords. A switch with no database, or one whose admin password was never set, still raises the initial credential task.
 
-**Updating an existing Quantum install.** The historical migration repairs unfinished legacy-volume switches first. The new migration normalizes the BoltDB through the legacy image and writes the SQLite configuration, dropping the obsolete `server.port`. When it first opens the new database, upstream imports users, shares, access rules and signing state into `/database/filebrowser.sqlite`; it keeps the BoltDB and rebuilds the search index as needed. Reserve extra disk space and allow startup time for the import. Later starts use SQLite without reimporting the old data. The credential repair checks the active Quantum database for File Browser's install password, including installs that already switched without recording `adminPasswordSet`. It requires Set Admin Password if that password still works or the carried-over flag is `false`; it never treats the retained BoltDB as authoritative when SQLite exists.
+**Updating an existing Quantum install.** The historical migration repairs unfinished legacy-volume switches first. The new migration normalizes the BoltDB through the legacy image and writes the SQLite configuration, dropping the obsolete `server.port`. When it first opens the new database, upstream imports users, shares, access rules and signing state into `/database/filebrowser.sqlite`; it keeps the BoltDB and rebuilds the search index as needed. Reserve extra disk space and allow time for the import. If the layout migration reaches a BoltDB that has not yet been imported, it runs Quantum's `init` command against the old layout without starting the web server. Later starts use SQLite without reimporting the old data. The credential repair checks the active Quantum database for File Browser's install password, including installs that already switched without recording `adminPasswordSet`. It requires Set Admin Password if that password still works or the carried-over flag is `false`; it never treats the retained BoltDB as authoritative when SQLite exists.
 
 The legacy repair keeps a displaced Quantum database as `filebrowser.quantum-<date>.db`. Colliding files or folders are renamed to `<name> (File Browser)` and logged rather than overwritten. A downgrade from SQLite is prohibited; the retained BoltDB does not contain any subsequent account or share changes.
 
@@ -160,15 +196,18 @@ The condition is re-evaluated on every init, so the task returns if `adminInitia
 
 ## Health Checks
 
-One check, on the only daemon.
+One check on the only daemon, and a second that exists only while at least one shared volume is granted.
 
-| Check     | Displayed       | Method                                             |
-| --------- | --------------- | -------------------------------------------------- |
-| `primary` | "Web Interface" | `curl --fail` requests `/health` on the local port |
+| Check            | Displayed        | Method                                                   |
+| ---------------- | ---------------- | -------------------------------------------------------- |
+| `primary`        | "Web Interface"  | `curl --fail` requests `/health` on the local port       |
+| `shared-volumes` | "Shared Volumes" | Reports the outcome of this start's shared-volume mounts |
+
+`shared-volumes` succeeds listing the folders that were mounted, or fails listing the granted volumes that could not be. It is decided once per start and does not poll. A failure there leaves the web interface, `Internal Volume` and the other volumes working; check the volume under **System → Shared Volumes**, and restart the service once the source is back if it has not restarted by itself.
 
 The endpoint returns HTTP success with a JSON `message` of `ok`, and needs no credentials. The check rejects HTTP errors rather than treating any response as ready. It reflects "the HTTP server is up" rather than "indexing has finished" — search results stay incomplete for a while after the check first passes on a large volume, and that is expected rather than a fault.
 
-A failure means the process is down or crash-looping. On a first start the likeliest cause is ownership on one of the four mounted volumes, which the `chown` oneshot exists to prevent: Quantum aborts on `cacheDir failed to create test file: permission denied` or `could not open database: permission denied`, and a `/srv` left root-owned instead lets browsing work while every write returns 403.
+A failure means the process is down or crash-looping. On a first start the likeliest cause is ownership on one of the four mounted volumes, which the `chown` oneshot exists to prevent: Quantum aborts on `cacheDir failed to create test file: permission denied` or `could not open database: permission denied`, and a `/srv/Internal Volume` left root-owned instead lets browsing work while writes to the package's files return 403.
 
 ## Backups and Restore
 
@@ -176,6 +215,7 @@ Three volumes are copied wholesale — `sdk.Backups.ofVolumes('data', 'database'
 
 - **Included:** every file the user has stored, the database with its users, shares and access rules, and the generated config.
 - **Excluded:** `cache`. The search index, thumbnails and generated icons are all rebuilt on demand.
+- **Excluded:** the contents of shared volumes. They are separate backup items in StartOS; select them alongside the service to protect those files. A restored shared volume is a new volume with no grants: grant it again, and it reappears under its name.
 - **Restore:** complete. Accounts and passwords come back as they were, so the install task does not reappear.
 
 **A backup taken before switching or updating is the only supported route back.** The intermediate conversion rewrites File Browser's BoltDB records. SQLite import retains that converted BoltDB, but does not write later changes back to it. Volume backups capture SQLite and its journals together, along with the retained import source; restoring a pre-SQLite backup runs the upgrade migrations again.
@@ -184,7 +224,7 @@ Note the size implication: `data` is the whole file tree, so the backup is as la
 
 ## Limitations and Differences
 
-1. **Per-user folder restrictions do not survive the switch.** File Browser stored a single `scope` string per user; Quantum reads a `scopes[]` list, finds it absent, and assigns the source's default of `/`. An account confined to a subfolder can afterwards list the entire shared volume, so every restricted account must be re-checked after switching. This is upstream behavior, reproduced and verified.
+1. **Per-user folder restrictions do not survive the switch.** File Browser stored a single `scope` string per user; Quantum reads a `scopes[]` list, finds it absent, and assigns the source's default of `/`. An account confined to a subfolder can afterwards see everything in Data, including every granted shared volume, so every restricted account must be re-checked after switching. This is upstream behavior, reproduced and verified.
 2. **Existing share links break.** The records migrate and the hashes still resolve, but the content 404s because File Browser shares carry no source name — and they do not appear in the admin share list, so they cannot be cleaned up from the UI.
 3. **Access rules do not carry over.** Upstream documents this as intended; they must be recreated.
 4. **Shell commands and runners are gone.** Upstream removed them deliberately and says they will not return.
@@ -192,6 +232,10 @@ Note the size implication: `data` is the whole file tree, so the backup is as la
 6. **Quantum never appears on the Updates page for a File Browser install.** Flavors are incomparable rather than ordered, so the switch is something the user chooses — which is correct here, because it widens permissions on restricted accounts.
 7. **SQLite updates cannot be downgraded in place.** Restore a pre-update backup instead; the retained BoltDB is an import source, not a live mirror.
 8. **No riscv64 build.** x86_64 and aarch64 only.
+9. **A granted shared volume is visible to every account scoped to `/`**, which is every account an admin has not narrowed. Narrow an account to `/Internal Volume` before granting a volume it should not see.
+10. **A reused bare folder name inherits stored paths.** Quantum keys scopes, shares and access rules by path, so a different volume granted under the same bare folder name takes them over. Access rules also carry over when only the case differs.
+11. **WebDAV cannot move between volumes.** `x/net/webdav` moves with `os.Rename`, which fails with `EXDEV` across mounts, and with `Overwrite: T` it deletes an existing destination before trying. So a WebDAV `MOVE` from one top-level folder to another returns 403 and moves nothing, and an overwriting one also loses the file it was replacing. WebDAV `COPY` and the web UI's move (which falls back to copy-and-remove) work. Upstream bug: [gtsteffaniak/filebrowser#3520](https://github.com/gtsteffaniak/filebrowser/issues/3520).
+12. **Search can name a file an access rule hides.** For an account whose scope is not `/`, Quantum's search lists filenames inside a folder a deny rule covers; opening and downloading them is still refused. Upstream behavior, reproduced on a fresh database.
 
 ---
 
@@ -208,7 +252,7 @@ subcontainers:
   - setadmin # temporary; the Set Admin Password action
   - convert-filebrowser # temporary; legacy BoltDB normalization during migration
 volumes:
-  data: /srv
+  data: /srv/Internal Volume
   database: /database
   config: /config
   cache: /cache
@@ -221,7 +265,8 @@ startos_managed_env_vars:
   - FILEBROWSER_DATABASE_PATH
 dependencies: []
 interfaces:
-  ui: { type: ui, port: 8080 } # web UI, and WebDAV at /dav
+  ui: { type: ui, port: 8080 }
+  webdav: { type: api, port: 8080 } # path /dav/Data/
 actions:
   - set-admin-password # only-stopped; warns once adminInitialized is set
   - set-expiration
@@ -229,4 +274,5 @@ tasks:
   - { action: set-admin-password, severity: critical } # fresh install, or a switch with no database or unset admin password
 health_checks:
   - primary # the daemon's ready check, displayed "Web Interface"
+  - shared-volumes # only while a shared volume is granted; fails naming volumes that did not mount
 ```

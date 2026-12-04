@@ -1,6 +1,6 @@
 import { i18n } from './i18n'
 import { sdk } from './sdk'
-import { uiPort } from './utils'
+import { sourceName, uiPort } from './utils'
 
 export const setInterfaces = sdk.setupInterfaces(async ({ effects }) => {
   const main = sdk.MultiHost.of(effects, 'main')
@@ -19,7 +19,21 @@ export const setInterfaces = sdk.setupInterfaces(async ({ effects }) => {
     query: {},
   })
 
-  const uiReceipt = await mainOrigin.export([ui])
+  const webdav = sdk.createInterface(effects, {
+    name: i18n('WebDAV'),
+    id: 'webdav',
+    description: i18n(
+      'Map your files as a network drive using a FileBrowser Quantum API token as the password',
+    ),
+    type: 'api',
+    masked: false,
+    schemeOverride: null,
+    username: null,
+    path: `/dav/${sourceName}/`,
+    query: {},
+  })
+
+  const uiReceipt = await mainOrigin.export([ui, webdav])
 
   return [uiReceipt]
 })

@@ -1,5 +1,7 @@
 import { SubContainer, T, YAML } from '@start9labs/start-sdk'
+import { execFile } from 'child_process'
 import * as fs from 'fs/promises'
+import { promisify } from 'util'
 import type { manifest } from './manifest'
 import { sdk } from './sdk'
 
@@ -12,16 +14,101 @@ export const healthCommand: [string, ...string[]] = [
   '--silent',
   `http://localhost:${uiPort}/health`,
 ]
-export const dataPath = '/srv'
+export const rootPath = '/srv'
+export const dataFolder = 'Internal Volume'
+export const sourceName = 'Data'
+export const folderPath = (name: string) => `${rootPath}/${name}`
+export const dataPath = folderPath(dataFolder)
 export const databasePath = '/database'
 export const configPath = '/config'
 export const cachePath = '/cache'
+
+// Quantum needs EROFS at the volume entry to stop recursive removal.
+export async function mountReadOnlyRoot(
+  subcontainer: SubContainer<typeof manifest>,
+  sharedFolders: readonly string[],
+) {
+  const sourceRoot = await subcontainer.subpath(rootPath)
+  for (const folder of [dataFolder, ...sharedFolders]) {
+    await fs.mkdir(await subcontainer.subpath(folderPath(folder)), {
+      recursive: true,
+    })
+  }
+  await promisify(execFile)('start-container', [
+    'bind-mount',
+    '--source',
+    sourceRoot,
+    '--target',
+    sourceRoot,
+    '--readonly',
+  ])
+}
+
+const maxFolderBytes = 255
+const sharedFolderFallbackPrefix = '_shared-'
+
+const quantumLowercaseOverrides = new Map([
+  ['\u0130', 'i'],
+  ['\ua7ce', '\ua7cf'],
+  ['\ua7d2', '\ua7d3'],
+  ['\ua7d4', '\ua7d5'],
+])
+
+// Quantum's access-rule key: Go's Unicode 17 lowercase, ahead of StartOS's ICU 76.
+const ruleKey = (folder: string) =>
+  Array.from(folder, (character) => {
+    const codePoint = character.codePointAt(0)
+    if (codePoint !== undefined && codePoint >= 0x16ea0 && codePoint <= 0x16eb8)
+      return String.fromCodePoint(codePoint + 0x1b)
+    return quantumLowercaseOverrides.get(character) ?? character.toLowerCase()
+  }).join('')
+
+// Distinct grants never share a mountpoint. Reused bare names retain stored paths.
+export function sharedFolderName({ id, name }: T.GrantedSharedVolume): string {
+  const folder = name === dataFolder || name.startsWith('_') ? `_${name}` : name
+  if (
+    ruleKey(folder) !== ruleKey(dataFolder) &&
+    !folder.includes('\\') &&
+    Buffer.byteLength(folder) <= maxFolderBytes
+  )
+    return folder
+  const suffix = ` (${id})`
+  let label = sharedFolderFallbackPrefix
+  let budget = maxFolderBytes - Buffer.byteLength(label + suffix)
+  for (const character of name.replaceAll('\\', '-')) {
+    budget -= Buffer.byteLength(character)
+    if (budget < 0) break
+    label += character
+  }
+  return `${label}${suffix}`
+}
+
+// Grants whose folders share an access-rule key are never mounted.
+export function sharedFolders(volumes: T.GrantedSharedVolume[]) {
+  const named = volumes.map((volume) => ({
+    volume,
+    folder: sharedFolderName(volume),
+  }))
+  const counts = new Map<string, number>()
+  for (const { folder } of named)
+    counts.set(ruleKey(folder), (counts.get(ruleKey(folder)) ?? 0) + 1)
+  const unique = (folder: string) => counts.get(ruleKey(folder)) === 1
+  return {
+    mountable: named.filter(({ folder }) => unique(folder)),
+    conflicting: named.filter(({ folder }) => !unique(folder)),
+  }
+}
 
 export const legacyDatabaseName = 'filebrowser.db'
 export const legacyDatabaseFile = `${databasePath}/${legacyDatabaseName}`
 const databaseName = 'filebrowser.sqlite'
 export const databaseFile = `${databasePath}/${databaseName}`
 export const configFile = `${configPath}/config.yaml`
+// The image defaults to paths outside the mounted volumes.
+export const filebrowserEnv = {
+  FILEBROWSER_CONFIG: configFile,
+  FILEBROWSER_DATABASE_PATH: databaseFile,
+}
 
 export const adminUsername = 'admin'
 // File Browser's install-time admin password, replaced by its Set Admin Password.
@@ -134,10 +221,7 @@ export async function quantumUsesFileBrowserInstallPassword(
             subcontainer,
             exec: {
               command: ['filebrowser'],
-              env: {
-                FILEBROWSER_CONFIG: probeConfigFile,
-                FILEBROWSER_DATABASE_PATH: databaseFile,
-              },
+              env: { ...filebrowserEnv, FILEBROWSER_CONFIG: probeConfigFile },
             },
             ready: {
               display: null,
@@ -240,28 +324,31 @@ export async function convertFileBrowserDatabase(
   return installPasswordWorks
 }
 
-export const mounts = sdk.Mounts.of()
-  .mountVolume({
-    volumeId: 'data',
-    subpath: null,
-    mountpoint: dataPath,
-    readonly: false,
-  })
-  .mountVolume({
-    volumeId: 'database',
-    subpath: null,
-    mountpoint: databasePath,
-    readonly: false,
-  })
-  .mountVolume({
-    volumeId: 'config',
-    subpath: null,
-    mountpoint: configPath,
-    readonly: false,
-  })
-  .mountVolume({
-    volumeId: 'cache',
-    subpath: null,
-    mountpoint: cachePath,
-    readonly: false,
-  })
+export const mountsForDataPath = (mountpoint: string) =>
+  sdk.Mounts.of()
+    .mountVolume({
+      volumeId: 'data',
+      subpath: null,
+      mountpoint,
+      readonly: false,
+    })
+    .mountVolume({
+      volumeId: 'database',
+      subpath: null,
+      mountpoint: databasePath,
+      readonly: false,
+    })
+    .mountVolume({
+      volumeId: 'config',
+      subpath: null,
+      mountpoint: configPath,
+      readonly: false,
+    })
+    .mountVolume({
+      volumeId: 'cache',
+      subpath: null,
+      mountpoint: cachePath,
+      readonly: false,
+    })
+
+export const mounts = mountsForDataPath(dataPath)
