@@ -71,6 +71,8 @@ In FileBrowser Quantum, go to **Settings → API Tokens** and create a token wit
 
 Connect your WebDAV client to the **WebDAV** address from StartOS. Use the API token as the password, not your account password. If your client requires a username, enter your account name; Quantum checks only the token. See the [upstream WebDAV guide](https://filebrowserquantum.com/en/docs/features/webdav/) for client-specific help.
 
+**Over WebDAV, copy files between Internal Volume and a shared volume, then delete the originals. Do not move them.** A move between two of these folders fails, and if it would replace an existing file, that file is deleted first. Moving within one folder, and moving in the web interface, work normally.
+
 ### Actions
 
 **Set Admin Password** — generates a new random password for the `admin` account. Use it on a fresh install, or any time you want to rotate the credential. FileBrowser Quantum must be stopped to run it, to avoid racing the running server's cached account settings. Once an admin password exists, it asks you to confirm first, because the current password stops working and any two-factor login on the `admin` account is turned off.

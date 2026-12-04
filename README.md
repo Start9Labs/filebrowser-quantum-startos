@@ -234,7 +234,8 @@ Note the size implication: `data` is the whole file tree, so the backup is as la
 8. **No riscv64 build.** x86_64 and aarch64 only.
 9. **A granted shared volume is visible to every account scoped to `/`**, which is every account an admin has not narrowed. Narrow an account to `/Internal Volume` before granting a volume it should not see.
 10. **A reused bare folder name inherits stored paths.** Quantum keys scopes, shares and access rules by path, so a different volume granted under the same bare folder name takes them over. Access rules also carry over when only the case differs.
-11. **Search can name a file an access rule hides.** For an account whose scope is not `/`, Quantum's search lists filenames inside a folder a deny rule covers; opening and downloading them is still refused. Upstream behavior, reproduced on a fresh database.
+11. **WebDAV cannot move between volumes.** `x/net/webdav` moves with `os.Rename`, which fails with `EXDEV` across mounts, and with `Overwrite: T` it deletes an existing destination before trying. So a WebDAV `MOVE` from one top-level folder to another returns 403 and moves nothing, and an overwriting one also loses the file it was replacing. WebDAV `COPY` and the web UI's move (which falls back to copy-and-remove) work. Upstream bug: [gtsteffaniak/filebrowser#3520](https://github.com/gtsteffaniak/filebrowser/issues/3520).
+12. **Search can name a file an access rule hides.** For an account whose scope is not `/`, Quantum's search lists filenames inside a folder a deny rule covers; opening and downloading them is still refused. Upstream behavior, reproduced on a fresh database.
 
 ---
 
