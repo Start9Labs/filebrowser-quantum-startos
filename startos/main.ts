@@ -7,7 +7,7 @@ import {
   folderPath,
   healthCommand,
   mounts,
-  sharedFolderName,
+  sharedFolders,
 } from './utils'
 
 export const main = sdk.setupMain(async ({ effects }) => {
@@ -23,10 +23,10 @@ export const main = sdk.setupMain(async ({ effects }) => {
   // Each granted shared volume becomes a folder beside Internal Volume. Granting,
   // revoking or changing one re-runs main, which rebuilds the top level.
   const granted = await sdk.getSharedVolumes(effects).const()
+  const { mountable, conflicting } = sharedFolders(granted)
   const mounted: string[] = []
   const unavailable: string[] = []
-  for (const volume of granted) {
-    const folder = sharedFolderName(volume)
+  for (const { volume, folder } of mountable) {
     const outcome = await subcontainer.tryMountSharedVolume({
       id: volume.id,
       mountpoint: folderPath(folder),
@@ -73,12 +73,28 @@ export const main = sdk.setupMain(async ({ effects }) => {
                 yield
               },
               fn: () =>
-                unavailable.length
+                unavailable.length || conflicting.length
                   ? {
                       result: 'failure' as const,
-                      message: i18n('Not available: ${names}', {
-                        names: unavailable.join(', '),
-                      }),
+                      message: [
+                        unavailable.length
+                          ? i18n('Not available: ${names}', {
+                              names: unavailable.join(', '),
+                            })
+                          : null,
+                        conflicting.length
+                          ? i18n(
+                              'Not shown, their names differ only in letter case: ${names}',
+                              {
+                                names: conflicting
+                                  .map(({ volume }) => volume.name)
+                                  .join(', '),
+                              },
+                            )
+                          : null,
+                      ]
+                        .filter((m) => m !== null)
+                        .join(' '),
                     }
                   : {
                       result: 'success' as const,

@@ -27,14 +27,15 @@ export const cachePath = '/cache'
 const maxFolderBytes = 255
 const sharedFolderFallbackPrefix = '_shared-'
 
+// Quantum's access-rule key for a folder. Quantum lowercases U+0130 to i.
+export const ruleKey = (folder: string) =>
+  Array.from(folder, (c) => (c === '\u0130' ? 'i' : c.toLowerCase())).join('')
+
 // Distinct grants never share a mountpoint. Reused bare names retain stored paths.
 export function sharedFolderName({ id, name }: T.GrantedSharedVolume): string {
   const folder = name === dataFolder || name.startsWith('_') ? `_${name}` : name
-  // Quantum lowercases U+0130 to i in access-rule keys.
-  const usesInternalRuleKey =
-    folder.replaceAll('\u0130', 'i').toLowerCase() === dataFolder.toLowerCase()
   if (
-    !usesInternalRuleKey &&
+    ruleKey(folder) !== ruleKey(dataFolder) &&
     !folder.includes('\\') &&
     Buffer.byteLength(folder) <= maxFolderBytes
   )
@@ -48,6 +49,22 @@ export function sharedFolderName({ id, name }: T.GrantedSharedVolume): string {
     label += character
   }
   return `${label}${suffix}`
+}
+
+// Grants whose folders share an access-rule key are never mounted.
+export function sharedFolders(volumes: T.GrantedSharedVolume[]) {
+  const named = volumes.map((volume) => ({
+    volume,
+    folder: sharedFolderName(volume),
+  }))
+  const counts = new Map<string, number>()
+  for (const { folder } of named)
+    counts.set(ruleKey(folder), (counts.get(ruleKey(folder)) ?? 0) + 1)
+  const unique = (folder: string) => counts.get(ruleKey(folder)) === 1
+  return {
+    mountable: named.filter(({ folder }) => unique(folder)),
+    conflicting: named.filter(({ folder }) => !unique(folder)),
+  }
 }
 
 export const legacyDatabaseName = 'filebrowser.db'

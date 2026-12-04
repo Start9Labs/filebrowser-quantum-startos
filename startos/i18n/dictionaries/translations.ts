@@ -26,6 +26,7 @@ export default {
     21: 'Se muestran como carpetas junto a Internal Volume: ${names}',
     22: 'WebDAV',
     23: 'Conecta tus archivos como unidad de red usando un token de API de FileBrowser Quantum como contraseña',
+    24: 'No se muestran porque sus nombres solo difieren en mayúsculas y minúsculas: ${names}',
   },
   de_DE: {
     0: 'FileBrowser Quantum wird gestartet',
@@ -52,6 +53,7 @@ export default {
     21: 'Als Ordner neben Internal Volume angezeigt: ${names}',
     22: 'WebDAV',
     23: 'Binden Sie Ihre Dateien als Netzlaufwerk ein und verwenden Sie ein FileBrowser-Quantum-API-Token als Passwort',
+    24: 'Nicht angezeigt, da sich ihre Namen nur in Groß- und Kleinschreibung unterscheiden: ${names}',
   },
   pl_PL: {
     0: 'Uruchamianie FileBrowser Quantum',
@@ -78,6 +80,7 @@ export default {
     21: 'Widoczne jako foldery obok Internal Volume: ${names}',
     22: 'WebDAV',
     23: 'Podłącz swoje pliki jako dysk sieciowy, używając tokenu API FileBrowser Quantum jako hasła',
+    24: 'Nie są wyświetlane, ponieważ ich nazwy różnią się tylko wielkością liter: ${names}',
   },
   fr_FR: {
     0: 'Démarrage de FileBrowser Quantum',
@@ -104,5 +107,6 @@ export default {
     21: 'Affichés comme dossiers à côté de Internal Volume : ${names}',
     22: 'WebDAV',
     23: 'Connectez vos fichiers comme lecteur réseau en utilisant un jeton d’API FileBrowser Quantum comme mot de passe',
+    24: 'Non affichés, car leurs noms ne diffèrent que par la casse : ${names}',
   },
 } satisfies Record<string, LangDict>

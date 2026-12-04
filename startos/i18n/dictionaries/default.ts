@@ -9,6 +9,7 @@ const dict = {
   'Shared Volumes': 19,
   'Not available: ${names}': 20,
   'Shown as folders beside Internal Volume: ${names}': 21,
+  'Not shown, their names differ only in letter case: ${names}': 24,
 
   // interfaces.ts
   'Web UI': 4,
