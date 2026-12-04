@@ -36,8 +36,7 @@ export function sharedFolderName({
   id: string
   name: string
 }): string {
-  const folder =
-    name === dataFolder || name.startsWith('_') ? `_${name}` : name
+  const folder = name === dataFolder || name.startsWith('_') ? `_${name}` : name
   if (!folder.includes('\\') && Buffer.byteLength(folder) <= maxFolderBytes)
     return folder
   const suffix = ` (${id})`
