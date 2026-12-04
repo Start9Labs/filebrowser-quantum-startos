@@ -4,10 +4,10 @@ import { sdk } from './sdk'
 import {
   chownCommand,
   filebrowserEnv,
+  folderPath,
   healthCommand,
   mounts,
-  nameSharedFolders,
-  sharedFolderPath,
+  sharedFolderName,
 } from './utils'
 
 export const main = sdk.setupMain(async ({ effects }) => {
@@ -22,16 +22,18 @@ export const main = sdk.setupMain(async ({ effects }) => {
 
   // Each granted shared volume becomes a folder beside Internal Volume. Granting,
   // revoking or changing one re-runs main, which rebuilds the top level.
-  const granted = nameSharedFolders(await sdk.getSharedVolumes(effects).const())
-  const mounted: typeof granted = []
-  const unavailable: typeof granted = []
+  const granted = await sdk.getSharedVolumes(effects).const()
+  const mounted: string[] = []
+  const unavailable: string[] = []
   for (const volume of granted) {
+    const folder = sharedFolderName(volume)
     const outcome = await subcontainer.tryMountSharedVolume({
       id: volume.id,
-      mountpoint: sharedFolderPath(volume.name),
+      mountpoint: folderPath(folder),
       readonly: volume.readonly,
     })
-    ;(outcome.kind === 'mounted' ? mounted : unavailable).push(volume)
+    if (outcome.kind === 'mounted') mounted.push(folder)
+    else unavailable.push(volume.name)
   }
   // set-expiration writes this file while the service is running, and Quantum
   // reads its config only at startup; re-running main on a change is what
@@ -75,7 +77,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
                   ? {
                       result: 'failure' as const,
                       message: i18n('Not available: ${names}', {
-                        names: unavailable.map((v) => v.name).join(', '),
+                        names: unavailable.join(', '),
                       }),
                     }
                   : {
@@ -83,7 +85,7 @@ export const main = sdk.setupMain(async ({ effects }) => {
                       message: i18n(
                         'Shown as folders beside Internal Volume: ${names}',
                         {
-                          names: mounted.map((v) => v.name).join(', '),
+                          names: mounted.join(', '),
                         },
                       ),
                     },

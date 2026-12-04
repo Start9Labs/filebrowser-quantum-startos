@@ -80,7 +80,7 @@ Quantum serves one source, `/srv`, shown as **Data**. `/srv` is not a volume: it
 | `Internal Volume` | The `data` volume                          |
 | `<volume name>`   | One folder per shared volume granted to it |
 
-Because `/srv` belongs to root and Quantum runs as uid 1000, nothing can be created, renamed or deleted at the top level — the attempt returns `permission denied`. The set of folders there is rebuilt on every start from the volumes granted at that moment. Sibling packages still mount the `data` volume directly and see only its contents; nothing is mounted inside a package volume.
+Because `/srv` belongs to root and Quantum runs as uid 1000, nothing can be created or renamed at the top level — the attempt returns `permission denied`. **Deleting a top-level folder is not blocked in time:** Quantum refuses to delete only the source root, and Go's recursive delete removes everything inside a writable `Internal Volume` or shared volume before the filesystem refuses the mountpoint itself, so the request reports an error after the contents are gone. This holds for the web UI, the API and WebDAV. The set of folders there is rebuilt on every start from the volumes granted at that moment. Sibling packages still mount the `data` volume directly and see only its contents; nothing is mounted inside a package volume.
 
 Every path Quantum stores is relative to `/srv`, so a file in the `data` volume is `/Internal Volume/…`.
 
@@ -94,11 +94,11 @@ The package declares `sharedVolumes: true`, so StartOS offers it under **System 
 | Read       | read-only  | Browsable; an upload, edit or delete fails with a read-only error |
 | No Access  | none       | The folder is gone                                                |
 
-The folder name is the volume's name, which StartOS keeps unique and free of `/`. Names equal to `Internal Volume` or starting with `_` gain a leading `_`: `Internal Volume` becomes `_Internal Volume`, and `_Internal Volume` becomes `__Internal Volume`. Granting or revoking another volume never changes an existing folder's name.
+The folder name is the volume's name, which StartOS keeps unique and free of `/`. Names equal to `Internal Volume` or starting with `_` gain a leading `_`: `Internal Volume` becomes `_Internal Volume`, and `_Internal Volume` becomes `__Internal Volume`. A name containing `\`, which Quantum treats as a path separator, or longer than 255 bytes once escaped, becomes the name with `\` replaced by `-`, shortened to fit, followed by ` (<volume ID>)`. Granting or revoking another volume never changes an existing folder's name.
 
 **Who sees a shared volume** follows from Quantum's ordinary scopes. An account whose scope is `/` — every account, unless an admin narrowed it — sees `Internal Volume` and every granted volume. An account scoped to `/Internal Volume`, or to a folder inside it, sees none of them. A scope is a single path, so "Internal Volume and one volume but not another" is done with an access rule denying the other folder, not with the scope.
 
-Granting, revoking, renaming or changing the access of a volume restarts the service, because the mounts are made when its container is created. So does a volume becoming available or unavailable. A rename moves the folder, so scopes, shares, access rules and sidebar links that pointed into the old name stop resolving and have to be redone.
+Granting, revoking, renaming or changing the access of a volume restarts the service, because the mounts are made when its container is created. So does a volume becoming available or unavailable. A rename moves the folder, so scopes, shares, access rules and sidebar links that pointed into the old name stop resolving and have to be redone. Quantum stores paths, not volume identities: a different volume later granted under a name an earlier one used — after a rename, a deletion or a restore — takes over the scopes, shares, access rules and sidebar links still stored for that path.
 
 A granted volume that cannot be mounted — a network share that is offline, an external drive that is unplugged — does not stop the service. `Internal Volume` and the other volumes keep working, and the `shared-volumes` health check names what is missing.
 
@@ -233,7 +233,9 @@ Note the size implication: `data` is the whole file tree, so the backup is as la
 7. **SQLite updates cannot be downgraded in place.** Restore a pre-update backup instead; the retained BoltDB is an import source, not a live mirror.
 8. **No riscv64 build.** x86_64 and aarch64 only.
 9. **A granted shared volume is visible to every account scoped to `/`**, which is every account an admin has not narrowed. Narrow an account to `/Internal Volume` before granting a volume it should not see.
-10. **Search can name a file an access rule hides.** For an account whose scope is not `/`, Quantum's search lists filenames inside a folder a deny rule covers; opening and downloading them is still refused. Upstream behavior, reproduced on a fresh database.
+10. **Deleting a top-level folder erases its contents.** Quantum protects only the source root, `/srv`. A delete of `Internal Volume` or a writable shared volume's folder, from the web UI, the API or WebDAV, removes the files inside before the mountpoint itself is refused. Upstream behavior; the package cannot block it without patching Quantum.
+11. **A reused shared-volume name inherits stored paths.** Quantum keys scopes, shares and access rules by path, so a different volume granted under a name an earlier one used takes them over.
+12. **Search can name a file an access rule hides.** For an account whose scope is not `/`, Quantum's search lists filenames inside a folder a deny rule covers; opening and downloading them is still refused. Upstream behavior, reproduced on a fresh database.
 
 ---
 

@@ -47,18 +47,21 @@ Create accounts for other people from the settings menu, and give each one the f
 
 ### Where your files are
 
-The first thing you see is a short list of folders. **Internal Volume** holds the files FileBrowser Quantum keeps for you. Beside it is one folder for each shared volume you have given the service. This top level is fixed: you cannot create, rename or delete anything in it. Open a folder to work inside it.
+The first thing you see is a short list of folders. **Internal Volume** holds the files FileBrowser Quantum keeps for you. Beside it is one folder for each shared volume you have given the service. You cannot create or rename anything at this level. Open a folder to work inside it.
+
+**Never delete Internal Volume or a shared volume's folder.** FileBrowser Quantum cannot stop that delete in time: it erases every file inside before reporting an error.
 
 ### Browsing shared volumes
 
 1. In StartOS, open **System → Shared Volumes** and create a volume, or pick one you already have.
 2. Give FileBrowser Quantum access to it, either there or on this service's **Shared Volumes** tab. **Read** lets people browse and download; **Read/write** also lets them upload, rename and delete.
-3. FileBrowser Quantum restarts by itself, and the volume appears as a folder beside **Internal Volume**, under the volume's name. Names equal to **Internal Volume** or starting with `_` gain a leading `_` to keep the folders distinct.
+3. FileBrowser Quantum restarts by itself, and the volume appears as a folder beside **Internal Volume**, under the volume's name. Names equal to **Internal Volume** or starting with `_` gain a leading `_` to keep the folders distinct. A name containing `\` or too long for a folder gets `\` replaced by `-`, is shortened, and ends with the volume's ID in parentheses.
 
 Things to know before you grant one:
 
 - **Anyone who can see everything will see it.** Accounts see the whole top level unless you limited them. To keep someone out of your shared volumes, edit their account in the settings menu and set their folder to **Internal Volume**, or to a folder inside it, before you grant the volume.
 - **Renaming a volume in StartOS renames its folder.** Share links and account folder limits that pointed into it stop working and need to be set again.
+- **A folder name keeps its share links and folder limits.** If you later grant a different volume with a name an earlier one used, it takes over the share links, folder limits and access rules still set for that folder. Remove them first if they should not apply to the new volume.
 - **Changing, renaming or removing access restarts the service**, which takes a few seconds.
 - **If a volume is offline** — an unplugged drive, a network share that is down — FileBrowser Quantum keeps running without it and the **Shared Volumes** health check names what is missing.
 - **A backup of FileBrowser Quantum does not include shared volumes.** Back the volume up on its own.

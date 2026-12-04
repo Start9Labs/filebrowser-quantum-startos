@@ -12,26 +12,44 @@ export const healthCommand: [string, ...string[]] = [
   '--silent',
   `http://localhost:${uiPort}/health`,
 ]
-// The one source Quantum serves. It is the image's own root-owned directory,
-// so nothing can be created at the top level; each entry in it is a mount.
+// The one source Quantum serves: the image's own root-owned directory, each
+// entry a mount. Root ownership blocks creating or renaming top-level entries;
+// a recursive delete of one still erases its contents.
 export const rootPath = '/srv'
 export const dataFolder = 'Internal Volume'
 export const sourceName = 'Data'
-export const dataPath = `${rootPath}/${dataFolder}`
+export const folderPath = (name: string) => `${rootPath}/${name}`
+export const dataPath = folderPath(dataFolder)
 export const databasePath = '/database'
 export const configPath = '/config'
 export const cachePath = '/cache'
 
-// Shared folder names stay stable across unrelated grants and revocations.
-export function nameSharedFolders<V extends { name: string }>(volumes: V[]) {
-  return volumes.map((volume) =>
-    volume.name === dataFolder || volume.name.startsWith('_')
-      ? { ...volume, name: `_${volume.name}` }
-      : volume,
-  )
-}
+const maxFolderBytes = 255
 
-export const sharedFolderPath = (name: string) => `${rootPath}/${name}`
+// Stable across unrelated grants and revocations, and distinct for distinct
+// current volumes unless a name embeds another volume's ID. A volume granted
+// under a retired name inherits that name's stored paths.
+export function sharedFolderName({
+  id,
+  name,
+}: {
+  id: string
+  name: string
+}): string {
+  const folder =
+    name === dataFolder || name.startsWith('_') ? `_${name}` : name
+  if (!folder.includes('\\') && Buffer.byteLength(folder) <= maxFolderBytes)
+    return folder
+  const suffix = ` (${id})`
+  let budget = maxFolderBytes - Buffer.byteLength(suffix)
+  let label = ''
+  for (const character of name.replaceAll('\\', '-')) {
+    budget -= Buffer.byteLength(character)
+    if (budget < 0) break
+    label += character
+  }
+  return `${label}${suffix}`
+}
 
 export const legacyDatabaseName = 'filebrowser.db'
 export const legacyDatabaseFile = `${databasePath}/${legacyDatabaseName}`
