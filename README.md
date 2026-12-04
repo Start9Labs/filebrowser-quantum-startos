@@ -73,14 +73,14 @@ Quantum writes nothing into the `data` volume by itself — verified by diffing 
 
 ### The top level
 
-Quantum serves one source, `/srv`, shown as **Data**. `/srv` is not a volume: it is the image's own root-owned directory on the subcontainer's filesystem, and every entry in it is a mount.
+Quantum serves one source, `/srv`, shown as **Data**. `/srv` is not a volume: the package bind-mounts the image's own `/srv` read-only onto itself, then attaches each volume as a separate mount beneath it.
 
 | Entry             | What it is                                 |
 | ----------------- | ------------------------------------------ |
 | `Internal Volume` | The `data` volume                          |
 | `<volume name>`   | One folder per shared volume granted to it |
 
-Because `/srv` belongs to root and Quantum runs as uid 1000, nothing can be created or renamed at the top level — the attempt returns `permission denied`. **Deleting a top-level folder is not blocked in time:** Quantum refuses to delete only the source root, and Go's recursive delete removes everything inside a writable `Internal Volume` or shared volume before the filesystem refuses the mountpoint itself, so the request reports an error after the contents are gone. This holds for the web UI, the API and WebDAV. The set of folders there is rebuilt on every start from the volumes granted at that moment. Sibling packages still mount the `data` volume directly and see only its contents; nothing is mounted inside a package volume.
+Entries in `/srv` cannot be created, renamed or removed. Deleting `Internal Volume` or a shared volume's folder, from the web UI, the API or WebDAV, fails with `read-only file system` before Quantum's recursive delete enters the volume. Writing inside a volume still follows its grant and Quantum's own permissions. The set of folders there is rebuilt on every start from the volumes granted at that moment. Sibling packages still mount the `data` volume directly and see only its contents; nothing is mounted inside a package volume.
 
 Every path Quantum stores is relative to `/srv`, so a file in the `data` volume is `/Internal Volume/…`.
 
@@ -233,9 +233,8 @@ Note the size implication: `data` is the whole file tree, so the backup is as la
 7. **SQLite updates cannot be downgraded in place.** Restore a pre-update backup instead; the retained BoltDB is an import source, not a live mirror.
 8. **No riscv64 build.** x86_64 and aarch64 only.
 9. **A granted shared volume is visible to every account scoped to `/`**, which is every account an admin has not narrowed. Narrow an account to `/Internal Volume` before granting a volume it should not see.
-10. **Deleting a top-level folder erases its contents.** Quantum protects only the source root, `/srv`. A delete of `Internal Volume` or a writable shared volume's folder, from the web UI, the API or WebDAV, removes the files inside before the mountpoint itself is refused. Upstream behavior; the package cannot block it without patching Quantum.
-11. **A reused bare folder name inherits stored paths.** Quantum keys scopes, shares and access rules by path, so a different volume granted under the same bare folder name takes them over. Access rules also carry over when only the case differs.
-12. **Search can name a file an access rule hides.** For an account whose scope is not `/`, Quantum's search lists filenames inside a folder a deny rule covers; opening and downloading them is still refused. Upstream behavior, reproduced on a fresh database.
+10. **A reused bare folder name inherits stored paths.** Quantum keys scopes, shares and access rules by path, so a different volume granted under the same bare folder name takes them over. Access rules also carry over when only the case differs.
+11. **Search can name a file an access rule hides.** For an account whose scope is not `/`, Quantum's search lists filenames inside a folder a deny rule covers; opening and downloading them is still refused. Upstream behavior, reproduced on a fresh database.
 
 ---
 

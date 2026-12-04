@@ -1,5 +1,7 @@
 import { SubContainer, T, YAML } from '@start9labs/start-sdk'
+import { execFile } from 'child_process'
 import * as fs from 'fs/promises'
+import { promisify } from 'util'
 import type { manifest } from './manifest'
 import { sdk } from './sdk'
 
@@ -12,9 +14,6 @@ export const healthCommand: [string, ...string[]] = [
   '--silent',
   `http://localhost:${uiPort}/health`,
 ]
-// The one source Quantum serves: the image's own root-owned directory, each
-// entry a mount. Root ownership blocks creating or renaming top-level entries;
-// a recursive delete of one still erases its contents.
 export const rootPath = '/srv'
 export const dataFolder = 'Internal Volume'
 export const sourceName = 'Data'
@@ -23,6 +22,27 @@ export const dataPath = folderPath(dataFolder)
 export const databasePath = '/database'
 export const configPath = '/config'
 export const cachePath = '/cache'
+
+// Quantum needs EROFS at the volume entry to stop recursive removal.
+export async function mountReadOnlyRoot(
+  subcontainer: SubContainer<typeof manifest>,
+  sharedFolders: readonly string[],
+) {
+  const sourceRoot = await subcontainer.subpath(rootPath)
+  for (const folder of [dataFolder, ...sharedFolders]) {
+    await fs.mkdir(await subcontainer.subpath(folderPath(folder)), {
+      recursive: true,
+    })
+  }
+  await promisify(execFile)('start-container', [
+    'bind-mount',
+    '--source',
+    sourceRoot,
+    '--target',
+    sourceRoot,
+    '--readonly',
+  ])
+}
 
 const maxFolderBytes = 255
 const sharedFolderFallbackPrefix = '_shared-'

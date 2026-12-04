@@ -6,6 +6,7 @@ import {
   filebrowserEnv,
   folderPath,
   healthCommand,
+  mountReadOnlyRoot,
   mounts,
   sharedFolders,
 } from './utils'
@@ -13,17 +14,22 @@ import {
 export const main = sdk.setupMain(async ({ effects }) => {
   console.info(i18n('Starting FileBrowser Quantum'))
 
-  const subcontainer = sdk.SubContainer.of(
-    effects,
-    { imageId: 'filebrowser' },
-    mounts,
-    'filebrowser-sub',
-  )
-
   // Each granted shared volume becomes a folder beside Internal Volume. Granting,
   // revoking or changing one re-runs main, which rebuilds the top level.
   const granted = await sdk.getSharedVolumes(effects).const()
   const { mountable, conflicting } = sharedFolders(granted)
+  const subcontainer = sdk.SubContainer.of(
+    effects,
+    { imageId: 'filebrowser' },
+    null,
+    'filebrowser-sub',
+  )
+  await mountReadOnlyRoot(
+    subcontainer,
+    mountable.map(({ folder }) => folder),
+  )
+  await subcontainer.mount(mounts)
+
   const mounted: string[] = []
   const unavailable: string[] = []
   for (const { volume, folder } of mountable) {
@@ -67,11 +73,8 @@ export const main = sdk.setupMain(async ({ effects }) => {
         ? {
             ready: {
               display: i18n('Shared Volumes'),
-              // Decided when the volumes were mounted, so check once.
               gracePeriod: 0,
-              trigger: async function* () {
-                yield
-              },
+              trigger: sdk.trigger.onceTrigger,
               fn: () =>
                 unavailable.length || conflicting.length
                   ? {

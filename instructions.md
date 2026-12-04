@@ -47,9 +47,7 @@ Create accounts for other people from the settings menu, and give each one the f
 
 ### Where your files are
 
-The first thing you see is a short list of folders. **Internal Volume** holds the files FileBrowser Quantum keeps for you. Beside it is one folder for each shared volume you have given the service. You cannot create or rename anything at this level. Open a folder to work inside it.
-
-**Never delete Internal Volume or a shared volume's folder.** FileBrowser Quantum cannot stop that delete in time: it erases every file inside before reporting an error.
+The first thing you see is a short list of folders. **Internal Volume** holds the files FileBrowser Quantum keeps for you. Beside it is one folder for each shared volume you have given the service. You cannot create, rename or delete folders at this level. Open a folder to work inside it.
 
 ### Browsing shared volumes
 
