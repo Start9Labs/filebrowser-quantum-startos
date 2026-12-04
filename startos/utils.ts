@@ -27,9 +27,21 @@ export const cachePath = '/cache'
 const maxFolderBytes = 255
 const sharedFolderFallbackPrefix = '_shared-'
 
-// Quantum's access-rule key for a folder. Quantum lowercases U+0130 to i.
-export const ruleKey = (folder: string) =>
-  Array.from(folder, (c) => (c === '\u0130' ? 'i' : c.toLowerCase())).join('')
+const quantumLowercaseOverrides = new Map([
+  ['\u0130', 'i'],
+  ['\ua7ce', '\ua7cf'],
+  ['\ua7d2', '\ua7d3'],
+  ['\ua7d4', '\ua7d5'],
+])
+
+// Quantum's access-rule key: Go's Unicode 17 lowercase, ahead of StartOS's ICU 76.
+const ruleKey = (folder: string) =>
+  Array.from(folder, (character) => {
+    const codePoint = character.codePointAt(0)
+    if (codePoint !== undefined && codePoint >= 0x16ea0 && codePoint <= 0x16eb8)
+      return String.fromCodePoint(codePoint + 0x1b)
+    return quantumLowercaseOverrides.get(character) ?? character.toLowerCase()
+  }).join('')
 
 // Distinct grants never share a mountpoint. Reused bare names retain stored paths.
 export function sharedFolderName({ id, name }: T.GrantedSharedVolume): string {

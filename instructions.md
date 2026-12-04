@@ -61,7 +61,7 @@ Things to know before you grant one:
 
 - **Anyone who can see everything will see it.** Accounts see the whole top level unless you limited them. To keep someone out of your shared volumes, edit their account in the settings menu and set their folder to **Internal Volume**, or to a folder inside it, before you grant the volume.
 - **Renaming a volume in StartOS renames its folder.** Share links and account folder limits that pointed into it stop working and need to be set again.
-- **A folder name keeps its share links and folder limits.** If you later grant a different volume and its folder uses the same name without an ID, it takes over the share links, folder limits and access rules still set for that folder. Remove them first if they should not apply to the new volume.
+- **A folder name keeps its share links and folder limits.** If you later grant a different volume and its folder uses the same name without an ID, it takes over the share links, folder limits and access rules still set for that folder. Access rules also carry over if only the letter case differs. Remove them first if they should not apply to the new volume.
 - **Two volumes whose names differ only in capital letters**, such as `Photos` and `photos`, are both hidden until you rename or remove one. The **Shared Volumes** health check names them.
 - **Changing, renaming or removing access restarts the service**, which takes a few seconds.
 - **If a volume is offline** — an unplugged drive, a network share that is down — FileBrowser Quantum keeps running without it and the **Shared Volumes** health check names what is missing.
