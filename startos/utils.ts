@@ -25,23 +25,23 @@ export const configPath = '/config'
 export const cachePath = '/cache'
 
 const maxFolderBytes = 255
+const sharedFolderFallbackPrefix = '_shared-'
 
-// Stable across unrelated grants and revocations, and distinct for distinct
-// current volumes unless a name embeds another volume's ID. A volume granted
-// under a retired name inherits that name's stored paths.
-export function sharedFolderName({
-  id,
-  name,
-}: {
-  id: string
-  name: string
-}): string {
+// Distinct grants never share a mountpoint. Reused bare names retain stored paths.
+export function sharedFolderName({ id, name }: T.GrantedSharedVolume): string {
   const folder = name === dataFolder || name.startsWith('_') ? `_${name}` : name
-  if (!folder.includes('\\') && Buffer.byteLength(folder) <= maxFolderBytes)
+  // Quantum lowercases U+0130 to i in access-rule keys.
+  const usesInternalRuleKey =
+    folder.replaceAll('\u0130', 'i').toLowerCase() === dataFolder.toLowerCase()
+  if (
+    !usesInternalRuleKey &&
+    !folder.includes('\\') &&
+    Buffer.byteLength(folder) <= maxFolderBytes
+  )
     return folder
   const suffix = ` (${id})`
-  let budget = maxFolderBytes - Buffer.byteLength(suffix)
-  let label = ''
+  let label = sharedFolderFallbackPrefix
+  let budget = maxFolderBytes - Buffer.byteLength(label + suffix)
   for (const character of name.replaceAll('\\', '-')) {
     budget -= Buffer.byteLength(character)
     if (budget < 0) break
