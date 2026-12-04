@@ -1,0 +1,307 @@
+diff --git a/backend/internal/adapters/fs/fileutils/entry_mount_linux.go b/backend/internal/adapters/fs/fileutils/entry_mount_linux.go
+new file mode 100644
+index 0000000..6c7dab3
+--- /dev/null
++++ b/backend/internal/adapters/fs/fileutils/entry_mount_linux.go
+@@ -0,0 +1,51 @@
++package fileutils
++
++import (
++	"os"
++	"path/filepath"
++
++	"golang.org/x/sys/unix"
++)
++
++// CheckWritableEntryParent rejects changes to entries on read-only mounts.
++func CheckWritableEntryParent(path string) error {
++	parent := filepath.Dir(path)
++	var stat unix.Statfs_t
++	if err := unix.Statfs(parent, &stat); err != nil {
++		return &os.PathError{Op: "statfs", Path: parent, Err: err}
++	}
++	if stat.Flags&unix.ST_RDONLY != 0 {
++		return &os.PathError{Op: "write directory entry", Path: path, Err: unix.EROFS}
++	}
++	return nil
++}
++
++// CheckRenameMounts rejects moves that cannot use a filesystem rename.
++func CheckRenameMounts(src, dst string) error {
++	if err := CheckWritableEntryParent(src); err != nil {
++		return err
++	}
++	sourceMount, err := mountID(filepath.Dir(src))
++	if err != nil {
++		return err
++	}
++	destMount, err := mountID(filepath.Dir(dst))
++	if err != nil {
++		return err
++	}
++	if sourceMount != destMount {
++		return &os.LinkError{Op: "rename", Old: src, New: dst, Err: unix.EXDEV}
++	}
++	return nil
++}
++
++func mountID(path string) (uint64, error) {
++	var stat unix.Statx_t
++	if err := unix.Statx(unix.AT_FDCWD, path, 0, unix.STATX_MNT_ID, &stat); err != nil {
++		return 0, &os.PathError{Op: "statx", Path: path, Err: err}
++	}
++	if stat.Mask&unix.STATX_MNT_ID == 0 {
++		return 0, &os.PathError{Op: "statx mount ID", Path: path, Err: unix.ENOTSUP}
++	}
++	return stat.Mnt_id, nil
++}
+diff --git a/backend/internal/adapters/fs/fileutils/entry_mount_other.go b/backend/internal/adapters/fs/fileutils/entry_mount_other.go
+new file mode 100644
+index 0000000..c379930
+--- /dev/null
++++ b/backend/internal/adapters/fs/fileutils/entry_mount_other.go
+@@ -0,0 +1,7 @@
++//go:build !linux
++
++package fileutils
++
++func CheckWritableEntryParent(string) error { return nil }
++
++func CheckRenameMounts(string, string) error { return nil }
+diff --git a/backend/internal/adapters/fs/fileutils/file.go b/backend/internal/adapters/fs/fileutils/file.go
+index 2eef6e8..dccad48 100644
+--- a/backend/internal/adapters/fs/fileutils/file.go
++++ b/backend/internal/adapters/fs/fileutils/file.go
+@@ -79,6 +79,9 @@ func MoveFile(src, dst string) error {
+ 		if !isCrossDeviceRenameError(err) {
+ 			return err
+ 		}
++		if err := CheckWritableEntryParent(src); err != nil {
++			return err
++		}
+ 		if err := CopyFile(src, dst); err != nil {
+ 			return err
+ 		}
+@@ -193,15 +196,18 @@ func copyFileContents(dst io.Writer, src io.Reader) error {
+ 	return err
+ }
+
+-// copyDirectory handles copying directories recursively.
+ func copyDirectory(source, dest string) error {
+ 	srcInfo, err := os.Lstat(source)
+ 	if err != nil {
+ 		return err
+ 	}
+-	// Create the destination directory.
+-	err = os.MkdirAll(dest, EffectiveDirPerm())
+-	if err != nil {
++	if err := CheckWritableEntryParent(dest); err != nil && !os.IsNotExist(err) {
++		return err
++	}
++	if err := removeDestinationSymlinkIfPresent(dest); err != nil {
++		return err
++	}
++	if err := os.MkdirAll(dest, EffectiveDirPerm()); err != nil {
+ 		return err
+ 	}
+ 	if err = preserveFileMode(dest, srcInfo.Mode()); err != nil {
+diff --git a/backend/internal/web/webdav.go b/backend/internal/web/webdav.go
+index 82f91cd..c7614de 100644
+--- a/backend/internal/web/webdav.go
++++ b/backend/internal/web/webdav.go
+@@ -212,53 +212,50 @@ func (ffs *filteredFileSystem) checkAccess(requestPath string) error {
+ 	return nil
+ }
+
+-// checkScopePath verifies that a WebDAV request path cannot traverse a symlink
+-// resolving outside the user's scope. Write targets may not exist yet (the
+-// deepest existing ancestor is resolved); forRemoval keeps the leaf unresolved
+-// so a symlink entry is removed rather than followed. Returns os.ErrPermission
+-// on scope escapes.
+-func (ffs *filteredFileSystem) checkScopePath(requestPath string, forRemoval bool) error {
+-	idx := indexing.GetIndex(ffs.source)
++// scopedPath rejects scope escapes even for missing leaves.
++func (ffs *filteredFileSystem) scopedPath(idx *indexing.Index, requestPath string, forRemoval bool) (string, error) {
+ 	if idx == nil {
+-		return fmt.Errorf("source not found")
++		return "", fmt.Errorf("source not found")
+ 	}
+ 	userScope, err := ffs.user.GetScopeForSourceName(ffs.source)
+ 	if err != nil {
+-		return err
++		return "", err
+ 	}
+ 	fullIndexPath := utils.JoinScopedIndexPath(userScope, strings.TrimPrefix(requestPath, "/"))
++	var realPath string
+ 	if forRemoval {
+-		_, err = idx.GetRealPathForRemoval(userScope, fullIndexPath)
++		realPath, err = idx.GetRealPathForRemoval(userScope, fullIndexPath)
+ 	} else {
+-		_, err = idx.GetRealPathForMutation(userScope, fullIndexPath)
++		realPath, err = idx.GetRealPathForMutation(userScope, fullIndexPath)
+ 	}
+ 	if errors.Is(err, commonerrors.ErrPathEscapesScope) {
+-		return os.ErrPermission
++		return "", os.ErrPermission
+ 	}
++	return realPath, err
++}
++
++func (ffs *filteredFileSystem) checkScopePath(requestPath string, forRemoval bool) error {
++	_, err := ffs.scopedPath(indexing.GetIndex(ffs.source), requestPath, forRemoval)
+ 	return err
+ }
+
+-// checkResolvedAccess enforces per-path DENY rules on the symlink-resolved target.
+-func (ffs *filteredFileSystem) checkResolvedAccess(requestPath string, forRemoval bool) error {
+-	idx := indexing.GetIndex(ffs.source)
+-	if idx == nil {
+-		return fmt.Errorf("source not found")
+-	}
+-	userScope, err := ffs.user.GetScopeForSourceName(ffs.source)
++func (ffs *filteredFileSystem) checkMoveMounts(idx *indexing.Index, src, dst string) error {
++	realSrc, err := ffs.scopedPath(idx, src, true)
+ 	if err != nil {
+ 		return err
+ 	}
+-	fullIndexPath := utils.JoinScopedIndexPath(userScope, strings.TrimPrefix(requestPath, "/"))
+-	var realPath string
+-	if forRemoval {
+-		realPath, err = idx.GetRealPathForRemoval(userScope, fullIndexPath)
+-	} else {
+-		realPath, err = idx.GetRealPathForMutation(userScope, fullIndexPath)
++	realDst, err := ffs.scopedPath(idx, dst, true)
++	if err != nil {
++		return err
+ 	}
++	return fileutils.CheckRenameMounts(realSrc, realDst)
++}
++
++// checkResolvedAccess enforces per-path DENY rules on the symlink-resolved target.
++func (ffs *filteredFileSystem) checkResolvedAccess(requestPath string, forRemoval bool) error {
++	idx := indexing.GetIndex(ffs.source)
++	realPath, err := ffs.scopedPath(idx, requestPath, forRemoval)
+ 	if err != nil {
+-		if errors.Is(err, commonerrors.ErrPathEscapesScope) {
+-			return os.ErrPermission
+-		}
+ 		return err
+ 	}
+ 	if !state.AccessPermittedAtRealPath(idx, ffs.user.Username, realPath, access.IsDirAtRealPath(realPath)) {
+@@ -825,7 +822,15 @@ func webDAVHandler(w http.ResponseWriter, r *http.Request, d *Context) (int, err
+ 	// and finishes by moving the last chunk to `<name>`; the chunks are concatenated here, and the
+ 	// final placement is left to the handler below so locks and `Overwrite` keep working.
+ 	if r.Method == "MOVE" {
+-		if handled, status, err := owncloudChunkedMove(w, r, wd, filteredFS, requestPath, scopePath, prefix); handled {
++		destPath, err := webDAVDestinationPath(r, prefix)
++		if err != nil {
++			return http.StatusBadRequest, err
++		}
++		// WebDAV removes an overwritten destination before calling Rename.
++		if err := filteredFS.checkMoveMounts(idx, requestPath, destPath); err != nil {
++			return http.StatusForbidden, err
++		}
++		if handled, status, err := owncloudChunkedMove(w, r, wd, filteredFS, requestPath, destPath, scopePath, prefix); handled {
+ 			if status != 0 {
+ 				return status, err
+ 			}
+@@ -947,23 +952,31 @@ func (sw *statusResponseWriter) WriteHeader(status int) {
+ 	sw.ResponseWriter.WriteHeader(status)
+ }
+
+-// resolveDestination resolves the real fs path when doing a copy request
+ func resolveDestination(r *http.Request, prefix, scopePath string) (string, bool) {
++	dest, err := webDAVDestinationPath(r, prefix)
++	if err != nil {
++		return "", false
++	}
++	return filepath.Join(scopePath, dest), true
++}
++
++// webDAVDestinationPath returns the destination relative to the caller's scope.
++func webDAVDestinationPath(r *http.Request, prefix string) (string, error) {
+ 	raw := r.Header.Get("Destination")
+ 	if raw == "" {
+-		return "", false
++		return "", fmt.Errorf("missing Destination header")
+ 	}
+ 	u, err := url.Parse(raw)
+ 	if err != nil {
+-		return "", false
++		return "", fmt.Errorf("invalid Destination header")
+ 	}
+ 	rest, ok := strings.CutPrefix(u.Path, prefix)
+ 	if !ok || (rest != "" && rest[0] != '/') {
+-		return "", false
++		return "", fmt.Errorf("destination is outside this source")
+ 	}
+-	rel := path.Clean("/" + rest)
+-	if rel == "/" {
+-		return "", false
++	rest = path.Clean("/" + rest)
++	if rest == "/" {
++		return "", fmt.Errorf("destination is empty")
+ 	}
+-	return filepath.Join(scopePath, rel), true
++	return rest, nil
+ }
+diff --git a/backend/internal/web/webdav_uploads.go b/backend/internal/web/webdav_uploads.go
+index 71dff89..9c341b4 100644
+--- a/backend/internal/web/webdav_uploads.go
++++ b/backend/internal/web/webdav_uploads.go
+@@ -4,7 +4,6 @@ import (
+ 	"fmt"
+ 	"io"
+ 	"net/http"
+-	"net/url"
+ 	"os"
+ 	"path"
+ 	"path/filepath"
+@@ -99,7 +98,7 @@ func releaseOwncloudAssembly(realDest string) {
+ // owncloudChunkedMove handles the final MOVE of an ownCloud-style chunked upload, and reports
+ // handled=false when the request is an ordinary move — including the move of a real file whose name
+ // merely ends in `-chunk-<n>` and has no sibling chunks on disk.
+-func owncloudChunkedMove(w http.ResponseWriter, r *http.Request, wd *webdav.Handler, ffs *filteredFileSystem, requestPath, scopePath, prefix string) (handled bool, status int, err error) {
++func owncloudChunkedMove(w http.ResponseWriter, r *http.Request, wd *webdav.Handler, ffs *filteredFileSystem, requestPath, destPath, scopePath, prefix string) (handled bool, status int, err error) {
+ 	// the handler normalizes request paths with a trailing slash, the chunk number is before it
+ 	sourceName := path.Base(strings.TrimSuffix(requestPath, "/"))
+ 	base, moved, ok := owncloudChunkParts(strings.TrimSuffix(requestPath, "/"))
+@@ -107,10 +106,6 @@ func owncloudChunkedMove(w http.ResponseWriter, r *http.Request, wd *webdav.Hand
+ 		return false, 0, nil
+ 	}
+ 	base = path.Clean("/" + base)
+-	destPath, err := uploadDestinationPath(r, prefix)
+-	if err != nil {
+-		return true, http.StatusBadRequest, err
+-	}
+ 	if destPath != base {
+ 		// a dot-prefixed chunk name is the hidden variant of the same transfer
+ 		if !strings.HasPrefix(path.Base(base), ".") || destPath != path.Join(path.Dir(base), strings.TrimPrefix(path.Base(base), ".")) {
+@@ -306,27 +301,3 @@ func openOwncloudChunk(name string) (*os.File, error) {
+ 	}
+ 	return in, nil
+ }
+-
+-// uploadDestinationPath reads the Destination header of the final MOVE and returns the path inside
+-// the source, the way the WebDAV client sees it (relative to the user's scope). The path is cleaned
+-// the same way golang.org/x/net/webdav cleans it, i.e. anchored at the scope: a client cannot walk
+-// out of its scope with `..`, and the caller gets exactly the path the library would have used.
+-func uploadDestinationPath(r *http.Request, prefix string) (string, error) {
+-	raw := r.Header.Get("Destination")
+-	if raw == "" {
+-		return "", fmt.Errorf("missing Destination header")
+-	}
+-	u, err := url.Parse(raw)
+-	if err != nil {
+-		return "", fmt.Errorf("invalid Destination header")
+-	}
+-	rest, ok := strings.CutPrefix(u.Path, prefix)
+-	if !ok || (rest != "" && rest[0] != '/') {
+-		return "", fmt.Errorf("destination is outside this source")
+-	}
+-	rest = path.Clean("/" + rest)
+-	if rest == "/" || rest == "." {
+-		return "", fmt.Errorf("destination is empty")
+-	}
+-	return rest, nil
+-}

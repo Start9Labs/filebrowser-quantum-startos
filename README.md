@@ -37,7 +37,7 @@
 
 ## Image and Container Runtime
 
-The upstream image is used unmodified, with its own entrypoint, and one subcontainer runs the service. A second, fixed legacy image is used only during upgrades and flavor switches to normalize BoltDB records before SQLite import; `convert-filebrowser` starts it temporarily on loopback and waits for successful HTTP readiness before shutting it down.
+The package uses the upstream runtime image, UI and entrypoint. It rebuilds only the backend from the matching upstream release with the [volume-root patch](patches/README.md). One subcontainer runs the service. A second, fixed legacy image is used only during upgrades and flavor switches to normalize BoltDB records before SQLite import; `convert-filebrowser` starts it temporarily on loopback and waits for successful HTTP readiness before shutting it down.
 
 Package versions retain upstream's `-stable` suffix even though ExVer sorts suffixed versions as prereleases. The image comes from upstream's stable release line.
 
@@ -80,7 +80,7 @@ Quantum serves one source, `/srv`, shown as **Data**. `/srv` is not a volume: th
 | `Internal Volume` | The `data` volume                          |
 | `<volume name>`   | One folder per shared volume granted to it |
 
-Entries in `/srv` cannot be created, renamed or removed. Deleting `Internal Volume` or a shared volume's folder, from the web UI, the API or WebDAV, fails with `read-only file system` before Quantum's recursive delete enters the volume. Writing inside a volume still follows its grant and Quantum's own permissions. The set of folders there is rebuilt on every start from the volumes granted at that moment. Sibling packages still mount the `data` volume directly and see only its contents; nothing is mounted inside a package volume.
+Entries in `/srv` cannot be created, moved, replaced or removed. The read-only mount stops recursive deletion before it enters the volume. The backend rejects copy or move operations that would replace a volume root, and rejects cross-volume WebDAV moves before altering the destination. Writing inside a volume still follows its grant and Quantum's own permissions. The set of folders there is rebuilt on every start from the volumes granted at that moment. Sibling packages still mount the `data` volume directly and see only its contents; nothing is mounted inside a package volume.
 
 Every path Quantum stores is relative to `/srv`, so a file in the `data` volume is `/Internal Volume/…`.
 
@@ -234,7 +234,7 @@ Note the size implication: `data` is the whole file tree, so the backup is as la
 8. **No riscv64 build.** x86_64 and aarch64 only.
 9. **A granted shared volume is visible to every account scoped to `/`**, which is every account an admin has not narrowed. Narrow an account to `/Internal Volume` before granting a volume it should not see.
 10. **A reused bare folder name inherits stored paths.** Quantum keys scopes, shares and access rules by path, so a different volume granted under the same bare folder name takes them over. Access rules also carry over when only the case differs.
-11. **WebDAV cannot move between volumes.** `x/net/webdav` moves with `os.Rename`, which fails with `EXDEV` across mounts, and with `Overwrite: T` it deletes an existing destination before trying. So a WebDAV `MOVE` from one top-level folder to another returns 403 and moves nothing, and an overwriting one also loses the file it was replacing. WebDAV `COPY` and the web UI's move (which falls back to copy-and-remove) work. Upstream bug: [gtsteffaniak/filebrowser#3520](https://github.com/gtsteffaniak/filebrowser/issues/3520).
+11. **WebDAV cannot move between volumes.** The backend rejects a cross-volume move without changing either volume. WebDAV copies between volumes are supported, as are moves of files between volumes in the web UI.
 12. **Search can name a file an access rule hides.** For an account whose scope is not `/`, Quantum's search lists filenames inside a folder a deny rule covers; opening and downloading them is still refused. Upstream behavior, reproduced on a fresh database.
 
 ---

@@ -3,6 +3,9 @@ import { long, short, switchAlert } from './i18n'
 
 const dockerImage = 'gtstef/filebrowser'
 const dockerVersion = '2.1.0-stable'
+const dockerDigest =
+  'sha256:17de8d0ac6a6bcfd5ef9aca43d6c0aa2fd031a07d6ee9b8a3b7c6c646efe35bf'
+const sourceRevision = '487e52ab777ee0bc603e18bc895159638564b473'
 
 export const manifest = setupManifest({
   id: 'filebrowser',
@@ -39,7 +42,15 @@ export const manifest = setupManifest({
     },
     filebrowser: {
       source: {
-        dockerTag: `${dockerImage}:${dockerVersion}`,
+        dockerBuild: {
+          workdir: '.',
+          dockerfile: './filebrowser.Dockerfile',
+          buildArgs: {
+            QUANTUM_RUNTIME: `${dockerImage}:${dockerVersion}@${dockerDigest}`,
+            VERSION: dockerVersion,
+            REVISION: sourceRevision,
+          },
+        },
       },
       arch: ['x86_64', 'aarch64'],
     },

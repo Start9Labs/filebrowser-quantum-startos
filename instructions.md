@@ -47,7 +47,7 @@ Create accounts for other people from the settings menu, and give each one the f
 
 ### Where your files are
 
-The first thing you see is a short list of folders. **Internal Volume** holds the files FileBrowser Quantum keeps for you. Beside it is one folder for each shared volume you have given the service. You cannot create, rename or delete folders at this level. Open a folder to work inside it.
+The first thing you see is a short list of folders. **Internal Volume** holds the files FileBrowser Quantum keeps for you. Beside it is one folder for each shared volume you have given the service. You cannot create, move, replace or delete folders at this level. Open a folder to work inside it.
 
 ### Browsing shared volumes
 
@@ -71,7 +71,7 @@ In FileBrowser Quantum, go to **Settings → API Tokens** and create a token wit
 
 Connect your WebDAV client to the **WebDAV** address from StartOS. Use the API token as the password, not your account password. If your client requires a username, enter your account name; Quantum checks only the token. See the [upstream WebDAV guide](https://filebrowserquantum.com/en/docs/features/webdav/) for client-specific help.
 
-**Over WebDAV, copy files between Internal Volume and a shared volume, then delete the originals. Do not move them.** A move between two of these folders fails, and if it would replace an existing file, that file is deleted first. Moving within one folder, and moving in the web interface, work normally.
+Use the web interface to move files between volumes. Over WebDAV, copy the files, confirm the copy succeeded, then delete the originals.
 
 ### Actions
 

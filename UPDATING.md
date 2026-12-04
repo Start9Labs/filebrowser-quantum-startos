@@ -23,7 +23,9 @@ Note the Docker Hub namespace is **`gtstef`**, not `gtsteffaniak`; the latter is
 
 ## Applying the bump
 
-Edit `startos/manifest/index.ts` and set `dockerVersion`.
+Update `dockerVersion`, `dockerDigest` (the runtime's multi-architecture index digest), and `sourceRevision` in `startos/manifest/index.ts`. Check out that release's commit in `upstream-project` and stage the updated submodule pointer. The runtime image and the rebuilt backend must come from the same release.
+
+Check [the backend patch](patches/README.md) against the release. Remove the patch and return to `dockerTag` when the upstream release enforces the same protection. Until then, keep the Go builder in `filebrowser.Dockerfile` aligned with the runtime's Go release and recheck the current upstream backend build flags.
 
 Preserve the complete upstream version, including `-stable`, in both the image tag and the ExVer upstream portion, behind the `#quantum:` flavor prefix: `v1.5.8-stable` becomes image tag `1.5.8-stable` and package version `#quantum:1.5.8-stable:0`. Do not strip the suffix.
 
