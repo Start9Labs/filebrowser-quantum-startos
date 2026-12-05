@@ -45,9 +45,33 @@ The search box returns results as you type once the index has been built. On a l
 
 Create accounts for other people from the settings menu, and give each one the folders they should see.
 
+### Where your files are
+
+The first thing you see is a short list of folders. **Internal Volume** holds the files FileBrowser Quantum keeps for you. Beside it is one folder for each shared volume you have given the service. You cannot create, rename or delete folders at this level. Open a folder to work inside it.
+
+### Browsing shared volumes
+
+1. In StartOS, open **System → Shared Volumes** and create a volume, or pick one you already have.
+2. Give FileBrowser Quantum access to it, either there or on this service's **Shared Volumes** tab. **Read** lets people browse and download; **Read/write** also lets them upload, rename and delete.
+3. FileBrowser Quantum restarts by itself, and the volume appears as a folder beside **Internal Volume**, under the volume's name. Names equal to **Internal Volume** or starting with `_` gain a leading `_` to keep the folders distinct. If the name contains `\`, is too long, or differs from **Internal Volume** only by case, look for a folder starting with `_shared-` and ending with the volume's ID in parentheses.
+
+Things to know before you grant one:
+
+- **Anyone who can see everything will see it.** Accounts see the whole top level unless you limited them. To keep someone out of your shared volumes, edit their account in the settings menu and set their folder to **Internal Volume**, or to a folder inside it, before you grant the volume.
+- **Renaming a volume in StartOS renames its folder.** Share links and account folder limits that pointed into it stop working and need to be set again.
+- **A folder name keeps its share links and folder limits.** If you later grant a different volume and its folder uses the same name without an ID, it takes over the share links, folder limits and access rules still set for that folder. Access rules also carry over if only the letter case differs. Remove them first if they should not apply to the new volume.
+- **Two volumes whose names differ only in capital letters**, such as `Photos` and `photos`, are both hidden until you rename or remove one. The **Shared Volumes** health check names them.
+- **Changing, renaming or removing access restarts the service**, which takes a few seconds.
+- **If a volume is offline** — an unplugged drive, a network share that is down — FileBrowser Quantum keeps running without it and the **Shared Volumes** health check names what is missing.
+- **A backup of FileBrowser Quantum does not include shared volumes.** Back the volume up on its own.
+
 ### Connecting as a network drive
 
-WebDAV is served at `/dav` on the same address as the web interface, so you can map your files as a drive in Windows Explorer, macOS Finder, or a Linux file manager. Sign in with your FileBrowser Quantum username and password.
+In FileBrowser Quantum, go to **Settings → API Tokens** and create a token without customization. If you do not see **API Tokens**, ask your FileBrowser Quantum administrator to enable API access for your account.
+
+Connect your WebDAV client to the **WebDAV** address from StartOS. Use the API token as the password, not your account password. If your client requires a username, enter your account name; Quantum checks only the token. See the [upstream WebDAV guide](https://filebrowserquantum.com/en/docs/features/webdav/) for client-specific help.
+
+**Over WebDAV, copy files between Internal Volume and a shared volume, then delete the originals. Do not move them.** A move between two of these folders fails, and if it would replace an existing file, that file is deleted first. Moving within one folder, and moving in the web interface, work normally.
 
 ### Actions
 
