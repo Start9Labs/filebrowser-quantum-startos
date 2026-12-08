@@ -151,7 +151,7 @@ async function moveUnderInternalFolder(effects: T.Effects) {
       effects,
       { imageId: 'sqlite' },
       sdk.Mounts.of().mountVolume({
-        volumeId: 'database',
+        volume: sdk.volumes.database,
         subpath: null,
         mountpoint: databasePath,
         readonly: false,

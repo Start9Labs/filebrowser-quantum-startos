@@ -327,25 +327,25 @@ export async function convertFileBrowserDatabase(
 export const mountsForDataPath = (mountpoint: string) =>
   sdk.Mounts.of()
     .mountVolume({
-      volumeId: 'data',
+      volume: sdk.volumes.data,
       subpath: null,
       mountpoint,
       readonly: false,
     })
     .mountVolume({
-      volumeId: 'database',
+      volume: sdk.volumes.database,
       subpath: null,
       mountpoint: databasePath,
       readonly: false,
     })
     .mountVolume({
-      volumeId: 'config',
+      volume: sdk.volumes.config,
       subpath: null,
       mountpoint: configPath,
       readonly: false,
     })
     .mountVolume({
-      volumeId: 'cache',
+      volume: sdk.volumes.cache,
       subpath: null,
       mountpoint: cachePath,
       readonly: false,
